@@ -1435,6 +1435,8 @@ jobs:
           bash tests/smtp_client_tls_test.sh build/lk 7880
           # IMAP: login required, mailbox names checked (no traversal), literal size limit
           bash tests/imap_test.sh build/lk-fcgi 7157
+          # one address cannot take the server without a password: per-address limit, time to log in, send limit
+          bash tests/imap_dos_test.sh build/lk-fcgi 7181
 
       # Engine parity — these guards existed in the repo but ran in NO workflow
       # (maturity audit 2026-08-11: "guard exists, not in CI" = a regression depends on a

@@ -4034,7 +4034,8 @@ LOOK_SMTP_DKIM_KEY_FILE=/etc/dkim/myapp.com.private</code></pre>
     <tr><td><code>LOOK_MAIL_DIR</code></td><td>/var/mail/look</td><td>Maildir root — INBOX: <code>&lt;dir&gt;/&lt;user&gt;/inbox</code></td></tr>
     <tr><td><code>LOOK_IMAP_MAX_LITERAL</code></td><td>32 MB</td><td>APPEND literal cap — <code>NO [TOOBIG]</code> <em>without reading</em> if exceeded (OOM prevention)</td></tr>
     <tr><td><code>LOOK_IMAP_MAX_CONN</code> / <code>_MAX_LINE</code> / <code>_MAX_ERRORS</code></td><td>1000 / 8KB / 5</td><td>Connection, line, error limits (DoS)</td></tr>
-    <tr><td><code>LOOK_IMAP_IDLE_TIMEOUT</code></td><td>1800</td><td>Idle-connection recv timeout — seconds (Slowloris + RFC autologout)</td></tr>
+    <tr><td><code>LOOK_IMAP_MAX_CONNS_IP</code></td><td>10</td><td>Connections from one address that have not logged in; logged-in connections do not count</td></tr>
+    <tr><td><code>LOOK_IMAP_IDLE_TIMEOUT</code></td><td>1800</td><td>Idle-connection recv timeout — seconds (RFC autologout). LOGIN must happen within 180 s of the connection, or within this value if it is shorter. A client that takes no data is dropped within 120 s</td></tr>
   </table>
   <div class="callout tip">
     <p>The same command brings up three servers at once: <code>lk-fcgi --mode http --port 7400</code> → HTTP :7400 · SMTP :25/:587 · IMAP :143 · IMAPS :993. Details: <code>docs/imap-server.md</code> in the repo root.</p>

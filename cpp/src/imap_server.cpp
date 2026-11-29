@@ -33,6 +33,9 @@
 #include <sstream>
 #include <ctime>
 #include <random>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_map>
 
 #ifndef OPENSSL_NO_DEPRECATED_3_0
 #  define OPENSSL_NO_DEPRECATED_3_0
@@ -46,6 +49,7 @@ namespace fs = std::filesystem;
 #  include <sys/socket.h>
 #  include <netinet/in.h>
 #  include <arpa/inet.h>
+#  include <netdb.h>          // getnameinfo (the peer address)
 #  include <unistd.h>
 #elif defined(_WIN32)
 #  ifndef NOMINMAX
@@ -66,6 +70,10 @@ namespace look {
 // sites become TLS-aware without changes.
 // fiber-ok: the IMAP session runs in its own thread (a thread per connection, no fibers)
 static thread_local SSL* g_tls = nullptr;
+// Set when a send failed (the peer is gone or took nothing for the whole send limit): the session ends. Most replies
+// ignore what send_all returns, so without this the session went on to the next command and waited the limit again.
+// fiber-ok: the same one-thread-per-session rule as g_tls
+static thread_local bool g_send_failed = false;
 
 // ── Env configuration (security limits) ─────────────────────────────────────
 static long env_long(const char* name, long def) {
@@ -74,6 +82,18 @@ static long env_long(const char* name, long def) {
     return def;
 }
 static size_t imap_max_conn()    { return (size_t)env_long("LOOK_IMAP_MAX_CONN",    1000); }
+// Connections from ONE address that have not logged in yet. One address could take all MAX_CONN places without a
+// password and every other client was told "too many connections". A logged-in connection leaves the count, so users
+// behind one office or NAT address are not limited by it (mail clients keep several connections open).
+static int    imap_max_unauth_per_ip() { return (int)env_long("LOOK_IMAP_MAX_CONNS_IP", 10); }
+// A connection must log in within this many seconds, counted from accept: 180, or LOOK_IMAP_IDLE_TIMEOUT if that is
+// shorter. The idle timeout alone restarts with every byte, so a client sending a byte now and then never left.
+static long   imap_login_secs()  { long idle = env_long("LOOK_IMAP_IDLE_TIMEOUT", 1800); return idle < 180 ? idle : 180; }
+// Send limit: a send that cannot move any data for this long fails and the session ends; without it a client that
+// never read held the session thread for good. A client that takes nothing is gone within two such waits (120 s,
+// measured: the first wait ends with the part that still fitted into the socket buffer); one that keeps reading,
+// however slowly within the limit, stays.
+static constexpr int IMAP_SEND_TIMEOUT_SECS = 60;
 static size_t imap_max_line()    { return (size_t)env_long("LOOK_IMAP_MAX_LINE",    8 * 1024); }
 static size_t imap_max_literal() { return (size_t)env_long("LOOK_IMAP_MAX_LITERAL", 32 * 1024 * 1024); }
 static int    imap_max_errors()  { return (int)env_long("LOOK_IMAP_MAX_ERRORS",     5); }
@@ -90,6 +110,65 @@ struct ImapServer::Impl {
     int                 listen_fd_tls = -1;  // 993 (implicit TLS / IMAPS)
     std::atomic<bool>   running{false};
     std::atomic<size_t> conn_count{0};
+    // Connections that have not logged in: their address and the moment they must have logged in by. A session removes
+    // its entry (under wait_mtx) before it closes the descriptor, so the watcher never touches a reused one.
+    struct Unauth { std::string ip; std::chrono::steady_clock::time_point deadline; bool tls = false; bool expired = false; };
+    std::mutex                           wait_mtx;
+    std::condition_variable              wait_cv;
+    std::unordered_map<int, Unauth>      unauth;          // by descriptor
+    std::unordered_map<std::string, int> unauth_per_ip;
+    std::thread                          watch_thread;
+
+    // false: the address already has its share of connections waiting for LOGIN
+    bool await_login(int fd, const std::string& ip, bool tls) {
+        std::lock_guard<std::mutex> lk(wait_mtx);
+        auto n = unauth_per_ip.find(ip);
+        if (n != unauth_per_ip.end() && n->second >= imap_max_unauth_per_ip()) return false;
+        ++unauth_per_ip[ip];
+        unauth[fd] = Unauth{ip, std::chrono::steady_clock::now() + std::chrono::seconds(imap_login_secs()), tls, false};
+        return true;
+    }
+    // logged in, or the session ends
+    void login_done(int fd) {
+        std::lock_guard<std::mutex> lk(wait_mtx);
+        auto it = unauth.find(fd);
+        if (it == unauth.end()) return;
+        auto n = unauth_per_ip.find(it->second.ip);
+        if (n != unauth_per_ip.end() && --n->second <= 0) unauth_per_ip.erase(n);
+        unauth.erase(it);
+    }
+    void note_tls(int fd) {
+        std::lock_guard<std::mutex> lk(wait_mtx);
+        auto it = unauth.find(fd);
+        if (it != unauth.end()) it->second.tls = true;
+    }
+    // Shuts down the sockets of connections whose time to log in is up: that ends a session blocked in a read, a send
+    // or a TLS handshake alike. The session thread then closes the descriptor itself.
+    void watch_logins() {
+        std::unique_lock<std::mutex> lk(wait_mtx);
+        while (running.load()) {
+            wait_cv.wait_for(lk, std::chrono::milliseconds(500));
+            const auto now = std::chrono::steady_clock::now();
+            for (auto& [fd, u] : unauth) {
+                if (u.expired || now < u.deadline) continue;
+                u.expired = true;
+#if defined(_WIN32)
+                ::shutdown(fd, SD_BOTH);
+#else
+                if (!u.tls) {   // a plaintext connection can be told why; over TLS only the session thread may write
+                    static const char bye[] = "* BYE login timeout\r\n";
+                    (void)!::send(fd, bye, sizeof(bye) - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+                }
+                ::shutdown(fd, SHUT_RDWR);
+#endif
+            }
+        }
+    }
+    static std::string peer_address(const struct sockaddr_storage& a, socklen_t len) {
+        char host[NI_MAXHOST];
+        if (getnameinfo((const struct sockaddr*)&a, len, host, sizeof(host), nullptr, 0, NI_NUMERICHOST) != 0) return "?";
+        return host;
+    }
     std::thread         accept_thread;
     std::thread         accept_thread_tls;
     SSL_CTX*            ssl_ctx = nullptr;   // null = TLS not configured
@@ -178,11 +257,12 @@ struct ImapServer::Impl {
 
     // ── Raw I/O ──────────────────────────────────────────────────────────────
     static bool send_all(int fd, const std::string& s) {
+        if (g_send_failed) return false;
         size_t sent = 0;
         while (sent < s.size()) {
             if (g_tls) {
                 int n = SSL_write(g_tls, s.data() + sent, (int)(s.size() - sent));
-                if (n <= 0) return false;
+                if (n <= 0) { g_send_failed = true; return false; }
                 sent += (size_t)n;
                 continue;
             }
@@ -191,7 +271,7 @@ struct ImapServer::Impl {
 #else
             ssize_t n = ::send(fd, s.data() + sent, s.size() - sent, MSG_NOSIGNAL);
 #endif
-            if (n <= 0) return false;
+            if (n <= 0) { g_send_failed = true; return false; }
             sent += (size_t)n;
         }
         return true;
@@ -236,6 +316,16 @@ struct ImapServer::Impl {
 #else
         struct timeval tv{}; tv.tv_sec = secs; tv.tv_usec = 0;
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+    }
+
+    static void set_send_timeout(int fd) {
+#if defined(_WIN32)
+        DWORD ms = IMAP_SEND_TIMEOUT_SECS * 1000;
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char*)&ms, sizeof(ms));
+#else
+        struct timeval tv{}; tv.tv_sec = IMAP_SEND_TIMEOUT_SECS; tv.tv_usec = 0;
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 #endif
     }
 
@@ -504,14 +594,17 @@ struct ImapServer::Impl {
     // ── Session loop (one connection = one thread) ───────────────────────────
     void run_session(int fd, bool implicit_tls) {
         struct ConnGuard {
-            std::atomic<size_t>& c; int fd;
+            Impl& self; int fd;
             ~ConnGuard() {
                 if (g_tls) { SSL_shutdown(g_tls); SSL_free(g_tls); g_tls = nullptr; }
-                c--; close(fd);
+                self.login_done(fd);    // before close: the descriptor number may be reused at once
+                self.conn_count--; close(fd);
             }
-        } guard{conn_count, fd};
+        } guard{*this, fd};
 
         set_recv_timeout(fd);   // Slowloris protection
+        set_send_timeout(fd);   // a client that never reads
+        g_send_failed = false;
 
         // IMAPS (993): TLS handshake as soon as the connection opens (implicit TLS).
         if (implicit_tls) {
@@ -538,7 +631,7 @@ struct ImapServer::Impl {
         int  errors = 0;
         std::string line, tag, cmd, args;
 
-        while (running.load()) {
+        while (running.load() && !g_send_failed) {
             if (!read_line(fd, line)) break;
             imap_parse_command(line, tag, cmd, args);
             if (tag.empty()) { send_all(fd, "* BAD empty command\r\n"); if (++errors >= imap_max_errors()) break; continue; }
@@ -551,6 +644,7 @@ struct ImapServer::Impl {
                 if (!ssl_ctx) { send_all(fd, tag + " NO STARTTLS not configured\r\n"); continue; }
                 // Send OK first (plaintext), then handshake (RFC 3501 6.2.1).
                 if (!send_all(fd, tag + " OK beginning TLS handshake\r\n")) break;
+                note_tls(fd);                    // from here on nothing may be written beside the TLS layer
                 if (!tls_handshake(fd)) break;   // failed -> drop the connection
                 // Security (RFC 3501): state from before TLS is discarded — reset the identity.
                 authenticated = false; maildir_root.clear(); selected.clear(); messages.clear();
@@ -567,7 +661,7 @@ struct ImapServer::Impl {
                 // indexes do not change). Scan new/ and append the ones not yet known at the end.
                 bool broke = false;
                 int tick_ms = (int)env_long("LOOK_IMAP_IDLE_TICK_MS", 15000);
-                while (running.load()) {
+                while (running.load() && !g_send_failed) {
                     int rr = wait_readable(fd, tick_ms);   // periodic mailbox scan
                     if (rr < 0) { broke = true; break; }  // select error -> drop the session
                     if (rr == 0) {
@@ -614,6 +708,7 @@ struct ImapServer::Impl {
                 ImapAuthResult r = auth ? auth(user, pass) : ImapAuthResult{};
                 if (r.ok) {
                     authenticated = true;
+                    login_done(fd);   // no login deadline and no per-address count from here on
                     maildir_root  = r.maildir_path;
                     send_all(fd, tag + " OK LOGIN successful\r\n");
                 } else {
@@ -1015,13 +1110,21 @@ struct ImapServer::Impl {
 
     void accept_loop(int lfd, bool implicit_tls) {
         while (running.load()) {
-            int cfd = (int)::accept(lfd, nullptr, nullptr);
+            struct sockaddr_storage peer{};
+            socklen_t peer_len = sizeof(peer);
+            int cfd = (int)::accept(lfd, (struct sockaddr*)&peer, &peer_len);
             if (cfd < 0) { if (!running.load()) break; continue; }
             // Concurrent connection limit (DoS)
             if (conn_count.load() >= imap_max_conn()) {
                 // Note: on the implicit-TLS port we cannot send a plaintext BYE
                 //  before the handshake; just close.
                 if (!implicit_tls) send_all(cfd, "* BYE too many connections, try again later\r\n");
+                close(cfd);
+                continue;
+            }
+            // the implicit-TLS port starts in TLS: the watcher writes nothing on it
+            if (!await_login(cfd, peer_address(peer, peer_len), implicit_tls)) {
+                if (!implicit_tls) send_all(cfd, "* BYE too many connections from your address\r\n");
                 close(cfd);
                 continue;
             }
@@ -1052,6 +1155,7 @@ bool ImapServer::start() {
     }
     impl_->ssl_ctx = Impl::make_ssl_ctx();   // null = no certificate env (plaintext dev)
     impl_->running = true;
+    impl_->watch_thread = std::thread([this]() { impl_->watch_logins(); });
     // The descriptor goes to the thread BY VALUE: stop() sets listen_fd to -1 after it closes it, and a thread
     // that reads the member when it starts would race with that (ThreadSanitizer: data race).
     { const int lfd = impl_->listen_fd;
@@ -1079,6 +1183,8 @@ void ImapServer::stop() {
     if (impl_->listen_fd_tls >= 0) { close(impl_->listen_fd_tls); impl_->listen_fd_tls = -1; }
     if (impl_->accept_thread.joinable())     impl_->accept_thread.join();
     if (impl_->accept_thread_tls.joinable()) impl_->accept_thread_tls.join();
+    impl_->wait_cv.notify_all();
+    if (impl_->watch_thread.joinable())      impl_->watch_thread.join();
     if (impl_->ssl_ctx) { SSL_CTX_free(impl_->ssl_ctx); impl_->ssl_ctx = nullptr; }
 }
 
