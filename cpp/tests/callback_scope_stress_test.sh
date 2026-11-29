@@ -92,8 +92,11 @@ cat > "$TMP/client.py" <<'PY'
 import http.client, re, sys, threading, time
 port, rounds, threads = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 bad, lock = [], threading.Lock()
+wrong = {"response": 0, "sse": 0, "timer": 0, "job": 0}   # how often each check saw another request
 def note(m):
     with lock:
+        kind = m.split()[0]
+        if kind in wrong: wrong[kind] += 1
         if len(bad) < 12: bad.append(m)
 def get(path, headers=None, timeout=20):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
@@ -151,6 +154,7 @@ print("requests %d, timer callbacks seen %d, job callbacks seen %d" % (len(token
 if not ran_t or not ran_j:
     note("callbacks did not run: timer %d, job %d" % (ran_t, ran_j))
 for m in bad: print("  FAIL " + m)
+if bad: print("  FAIL checks that saw something wrong: " + ", ".join("%s %d" % kv for kv in sorted(wrong.items())))
 sys.exit(1 if bad else 0)
 PY
 
