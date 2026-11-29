@@ -1765,6 +1765,16 @@ jobs:
           cd cpp
           bash tests/callback_scope_stress_test.sh ./build/lk-fcgi
 
+      # The fiber scheduler under thousands of fibers woken by other threads, pipes, deadlines and their own yields:
+      # no spurious or lost wake-up, no early time-out. The control run adds a wake-up no runtime path does and must fail.
+      - name: fiber scheduler stress (and its control run)
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          g++ -std=c++17 -O1 -g -Iinclude tests/fiber_sched_stress.cpp src/fiber_posix.cpp src/mem_budget.cpp src/logger.cpp -o /tmp/fss -lpthread
+          for s in 1 2 3; do /tmp/fss 2000 30 $s; done
+          if /tmp/fss --control 500 20 1; then echo 'FAIL: the control run passed - the test cannot see a spurious wake-up'; exit 1; fi
+
       # installer:: parse layer — NETWORK-FREE (parse_pkg rejections happen BEFORE the download): host restriction
       # (github.com only), invalid name, path-traversal (user + subdir). Positive control:
       # a legitimate name must pass the parse. (Zip-slip/redirect need a real download → C++ unit test
