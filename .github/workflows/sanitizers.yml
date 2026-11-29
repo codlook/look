@@ -124,7 +124,7 @@ jobs:
           for t in fiber_request_isolation_test ws_message_order_test ws_on_reregister_test ws_close_callback_test \
                    ws_callback_context_test realtime_isolation_test hot_reload_ws_callback_test \
                    session_destroy_race_test ws_handshake_check_test shared_map_concurrent_test \
-                   graceful_shutdown_test; do
+                   graceful_shutdown_test callback_scope_stress_test; do
             echo "== $t"; bash tests/$t.sh /tmp/w/lk-fcgi || fail=1
           done
           # memory limit: request accounts follow fibers across threads; the biggest request is

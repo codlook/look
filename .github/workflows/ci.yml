@@ -1758,6 +1758,13 @@ jobs:
           cd cpp
           python3 tests/ws_frame_differential_test.py ./build/lk-fcgi
 
+      # Timer, job and SSE callbacks running while requests are suspended never see or write into another request.
+      - name: callbacks do not share a request handle
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/callback_scope_stress_test.sh ./build/lk-fcgi
+
       # installer:: parse layer — NETWORK-FREE (parse_pkg rejections happen BEFORE the download): host restriction
       # (github.com only), invalid name, path-traversal (user + subdir). Positive control:
       # a legitimate name must pass the parse. (Zip-slip/redirect need a real download → C++ unit test
