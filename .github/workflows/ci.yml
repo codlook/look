@@ -1750,6 +1750,14 @@ jobs:
           cd cpp
           bash tests/cookie_parse_test.sh ./build/lk-fcgi
 
+      # WebSocket frames: random sequences (fragments, control frames in between, RSV bits, reserved opcodes, unmasked,
+      # oversized, invalid UTF-8, bytes cut at random points) against a small RFC 6455 model of what the server must send.
+      - name: WebSocket frames vs an RFC 6455 model (random sequences)
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          python3 tests/ws_frame_differential_test.py ./build/lk-fcgi
+
       # installer:: parse layer — NETWORK-FREE (parse_pkg rejections happen BEFORE the download): host restriction
       # (github.com only), invalid name, path-traversal (user + subdir). Positive control:
       # a legitimate name must pass the parse. (Zip-slip/redirect need a real download → C++ unit test
