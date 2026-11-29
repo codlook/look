@@ -1171,8 +1171,9 @@ struct HttpServer::Impl {
         while (true) {
             WsFrame frame = ws_try_decode_frame(std::string_view(buf).substr(off));
             if (frame.protocol_error) {
-                // RFC 6455 §5.1: unmasked client frame → close with 1002
-                std::string cf = ws_encode_close_frame();
+                // RFC 6455 §5.1 and §7.4.1: a protocol error (unmasked frame, RSV bits, reserved opcode, a bad
+                // control frame, a frame over 16 MB) closes with status code 1002
+                std::string cf = ws_encode_close_frame_code(1002);
                 { std::lock_guard<std::mutex> lk(conn->write_mutex); conn->send_raw(cf); }
                 conn->closed.store(true);
                 break;
@@ -1187,8 +1188,8 @@ struct HttpServer::Impl {
                 if (auto cb = conn->get_on_message())   // locked copy: ws::on may assign at the same time
                     ws_in_order(conn, [cb, msg, binary]() { cb(msg, binary); }, msg.size() + 128);
             };
-            auto ws_proto_close = [&]() {
-                std::string cf = ws_encode_close_frame();
+            auto ws_proto_close = [&]() {   // a continuation without a message, or a new message inside one
+                std::string cf = ws_encode_close_frame_code(1002);
                 { std::lock_guard<std::mutex> lk(conn->write_mutex); conn->send_raw(cf); }
                 conn->closed.store(true);
             };
@@ -1225,7 +1226,12 @@ struct HttpServer::Impl {
                     conn->frag_opcode = op;
                     conn->frag_buf    = frame.payload;
                 }
-                if (conn->frag_buf.size() > WS_MAX_MESSAGE) { ws_proto_close(); break; }
+                if (conn->frag_buf.size() > WS_MAX_MESSAGE) {      // too large a message: a close without a status code
+                    std::string cf = ws_encode_close_frame();
+                    { std::lock_guard<std::mutex> lk(conn->write_mutex); conn->send_raw(cf); }
+                    conn->closed.store(true);
+                    break;
+                }
                 if (frame.fin) {                       // fragmented message complete
                     std::string msg = std::move(conn->frag_buf);
                     conn->frag_buf.clear();

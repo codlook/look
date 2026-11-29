@@ -4,8 +4,9 @@
 # binary, continuations, ping, pong, close, RSV bits, reserved opcodes, unmasked frames, control frames over 125 bytes
 # or fragmented, lengths written in the 16-bit or 64-bit form when not needed, an announced length over 16 MB, invalid
 # UTF-8 - with the bytes cut into random pieces. The client reads each answer before it sends the next frame, so the
-# order is fixed. The server's frames must be exactly what the model says: the echo, the pong, or the close (with no
-# status code for a protocol error, 1007 for invalid UTF-8 in a text message), and nothing after a close.
+# order is fixed. The server's frames must be exactly what the model says: the echo, the pong, or the close:
+# 1002 for a protocol error, 1007 for invalid UTF-8 in a text message, no status code in answer to the
+# client's close), and nothing after a close.
 #
 # Usage: python3 tests/ws_frame_differential_test.py <lk-fcgi> [--cases N] [--seed S] [--port P]
 import argparse
@@ -71,7 +72,7 @@ class Model:
 
     def feed(self, f):
         """-> the frames the server must send now: list of (opcode, payload)"""
-        proto = (8, b"")
+        proto = (8, struct.pack(">H", 1002))   # protocol error: status code 1002
         n = f.announce if f.announce is not None else len(f.payload)
         control = f.opcode >= 8
         if (f.rsv or f.opcode in (3, 4, 5, 6, 7, 11, 12, 13, 14, 15) or n > 16 * 1024 * 1024
