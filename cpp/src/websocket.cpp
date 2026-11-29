@@ -213,7 +213,7 @@ WsFrame ws_try_decode_frame(std::string_view buf) {
         // Protocol error (close). It used to return "more data needed": a frame declaring 2^40
         // made the incoming bytes buffer forever and the buffer was copied from the start on every read
         // (the single event loop at 100% CPU, other WebSockets waited for seconds).
-        if (plen > WS_MAX_FRAME) { f.protocol_error = true; return f; }
+        if (plen > WS_MAX_FRAME) { f.protocol_error = true; f.too_large = true; return f; }
     }
 
     // RFC 6455 §5.5: control frames (close 0x8 / ping 0x9 / pong 0xA) must be <=125

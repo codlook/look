@@ -122,6 +122,7 @@ struct WsFrame {
     size_t      consumed = 0;
     bool        complete = false;
     bool        protocol_error = false;  // violation of RFC 6455 §5.1 (e.g. unmasked client frame)
+    bool        too_large = false;       // with protocol_error: the frame is over the 16 MB limit (close 1009)
 };
 
 // Try to decode one frame from buf — returns complete=false if more data needed.

@@ -5,7 +5,7 @@
 # or fragmented, lengths written in the 16-bit or 64-bit form when not needed, an announced length over 16 MB, invalid
 # UTF-8 - with the bytes cut into random pieces. The client reads each answer before it sends the next frame, so the
 # order is fixed. The server's frames must be exactly what the model says: the echo, the pong, or the close:
-# 1002 for a protocol error, 1007 for invalid UTF-8 in a text message, no status code in answer to the
+# 1002 for a protocol error, 1009 for a frame or a reassembled message over 16 MB, 1007 for invalid UTF-8 in a text message, no status code in answer to the
 # client's close), and nothing after a close.
 #
 # Usage: python3 tests/ws_frame_differential_test.py <lk-fcgi> [--cases N] [--seed S] [--port P]
@@ -75,7 +75,11 @@ class Model:
         proto = (8, struct.pack(">H", 1002))   # protocol error: status code 1002
         n = f.announce if f.announce is not None else len(f.payload)
         control = f.opcode >= 8
-        if (f.rsv or f.opcode in (3, 4, 5, 6, 7, 11, 12, 13, 14, 15) or n > 16 * 1024 * 1024
+        reserved = f.rsv or f.opcode in (3, 4, 5, 6, 7, 11, 12, 13, 14, 15)
+        if not reserved and n > 16 * 1024 * 1024:
+            self.closed = True
+            return [(8, struct.pack(">H", 1009))]   # message too big
+        if (reserved
                 or (control and (n > 125 or not f.fin)) or not f.masked):
             self.closed = True
             return [proto]
@@ -90,6 +94,9 @@ class Model:
                     self.closed = True
                     return [proto]
                 self.active, self.op, self.buf = True, f.opcode, f.payload
+            if len(self.buf) > 16 * 1024 * 1024:
+                self.closed = True
+                return [(8, struct.pack(">H", 1009))]
             if not f.fin:
                 return []
             msg, op = self.buf, self.op
@@ -248,6 +255,33 @@ def run_case(port, r):
         s.close()
 
 
+def run_too_big_message(port, r):
+    """Two fragments of 9 MB each: each under the frame limit, together over the message limit -> 1009."""
+    s, first = connect(port)
+    rd = Reader(s, first)
+    model = Model()
+    try:
+        s.settimeout(60)
+        for f in (Frame(2, bytes(9 * 1024 * 1024), fin=False), Frame(0, bytes(9 * 1024 * 1024), fin=False)):
+            want = model.feed(f)
+            data = bytes([f.opcode, 0x80 | 127]) + struct.pack(">Q", len(f.payload)) + bytes(4) + f.payload   # zero mask
+            try:
+                s.sendall(data)
+            except OSError:
+                if not model.closed:
+                    return "send failed on an open connection"
+            for w in want:
+                try:
+                    got = rd.frame()
+                except (EOFError, OSError) as e:
+                    return "a message of 18 MB: want %r, got %s" % (w, type(e).__name__)
+                if got != w:
+                    return "a message of 18 MB: want %r, got %r" % (w, (got[0], got[1][:20]))
+        return None if model.closed else "a message of 18 MB was not refused"
+    finally:
+        s.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fcgi")
@@ -283,12 +317,16 @@ def main():
                 if p.poll() is not None:
                     failures.append((n, "the server exited"))
                     break
+            if p.poll() is None:
+                d = run_too_big_message(a.port, r)
+                if d:
+                    failures.append(("18 MB", d))
         finally:
             p.kill()
             p.wait()
     print("websocket frames: %d connections, seed %d" % (a.cases, a.seed))
     for n, d in failures:
-        print("  FAIL case %d: %s" % (n, d[:400]))
+        print("  FAIL case %s: %s" % (n, d[:400]))
     if failures:
         print("FAIL: WebSocket frame handling differs from the RFC 6455 model")
         return 1

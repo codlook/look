@@ -1172,8 +1172,8 @@ struct HttpServer::Impl {
             WsFrame frame = ws_try_decode_frame(std::string_view(buf).substr(off));
             if (frame.protocol_error) {
                 // RFC 6455 §5.1 and §7.4.1: a protocol error (unmasked frame, RSV bits, reserved opcode, a bad
-                // control frame, a frame over 16 MB) closes with status code 1002
-                std::string cf = ws_encode_close_frame_code(1002);
+                // control frame) closes with status code 1002; a frame over 16 MB with 1009 (message too big)
+                std::string cf = ws_encode_close_frame_code(frame.too_large ? 1009 : 1002);
                 { std::lock_guard<std::mutex> lk(conn->write_mutex); conn->send_raw(cf); }
                 conn->closed.store(true);
                 break;
@@ -1226,8 +1226,8 @@ struct HttpServer::Impl {
                     conn->frag_opcode = op;
                     conn->frag_buf    = frame.payload;
                 }
-                if (conn->frag_buf.size() > WS_MAX_MESSAGE) {      // too large a message: a close without a status code
-                    std::string cf = ws_encode_close_frame();
+                if (conn->frag_buf.size() > WS_MAX_MESSAGE) {      // too large a message: 1009 (message too big)
+                    std::string cf = ws_encode_close_frame_code(1009);
                     { std::lock_guard<std::mutex> lk(conn->write_mutex); conn->send_raw(cf); }
                     conn->closed.store(true);
                     break;
