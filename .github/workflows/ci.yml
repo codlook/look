@@ -1743,6 +1743,13 @@ jobs:
           cd cpp
           python3 tests/multipart_differential_test.py ./build/lk-fcgi
 
+      # Cookie header: for a repeated name the FIRST value wins, also across two Cookie lines (cookie tossing).
+      - name: cookies are read like Go net/http
+        timeout-minutes: 5
+        run: |
+          cd cpp
+          bash tests/cookie_parse_test.sh ./build/lk-fcgi
+
       # installer:: parse layer — NETWORK-FREE (parse_pkg rejections happen BEFORE the download): host restriction
       # (github.com only), invalid name, path-traversal (user + subdir). Positive control:
       # a legitimate name must pass the parse. (Zip-slip/redirect need a real download → C++ unit test

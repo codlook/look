@@ -357,18 +357,28 @@ std::string WebContext::clean_host(const std::string& raw) {
     return h;
 }
 
+// Cookie header -> name/value, as Go's net/http reads it: parts split at ';' and trimmed, a part without '=' is the
+// name with an empty value, one pair of surrounding quotes is removed, and for a REPEATED name the FIRST value wins.
+// Browsers send the most specific, oldest cookie first; taking the last one let a cookie planted from a sibling
+// subdomain replace the session or CSRF cookie ("cookie tossing"). Unlike Go, a value with '"', '\' or non-ASCII
+// bytes is kept (an application that writes such cookies from JavaScript keeps working).
 std::map<std::string, std::string> WebContext::parse_cookies(const std::string& raw) {
     std::map<std::string, std::string> result;
+    auto trim = [](const std::string& s) {
+        size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
     std::istringstream ss(raw);
     std::string item;
     while (std::getline(ss, item, ';')) {
-        // trim
-        size_t s = item.find_first_not_of(" \t");
-        if (s == std::string::npos) continue;
-        item = item.substr(s);
+        item = trim(item);
+        if (item.empty()) continue;
         auto eq = item.find('=');
-        if (eq == std::string::npos) continue;
-        result[item.substr(0, eq)] = item.substr(eq + 1);
+        std::string name = trim(item.substr(0, eq));
+        if (name.empty()) continue;
+        std::string value = eq == std::string::npos ? std::string() : item.substr(eq + 1);
+        if (value.size() > 1 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+        result.emplace(std::move(name), std::move(value));   // emplace keeps the first value
     }
     return result;
 }

@@ -184,6 +184,12 @@ inline int http_parse_request(const std::string& raw, HttpRequest& req) {
             auto ex = req.headers.find("transfer-encoding");
             if (ex != req.headers.end()) { ex->second += ", " + val; continue; }
         }
+        // Several Cookie lines are one list: joined in order, so the first cookie of a name stays first (Go reads every
+        // line). The map used to keep only the last line.
+        if (key == "cookie") {
+            auto ex = req.headers.find("cookie");
+            if (ex != req.headers.end()) { ex->second += "; " + val; continue; }
+        }
         // RFC 9112 §3.2: Host exactly once (Go: "too many Host headers" → 400). If the proxy and LOOK pick different ones of the two Hosts
         // it leads to virtual-host / cache poisoning.
         if (key == "host") {
