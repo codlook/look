@@ -1378,11 +1378,6 @@ call_dispatch:
                 try {
                 std::thread([cl_copy, sh, g_copy, builtins_copy = std::move(builtins_copy), texit]() mutable {
                     TaskGuard _guard; // task_release() on scope exit
-                    // Returning the DB connection: if db::query is called
-                    // inside the task, get_conn takes a lazy conn for this thread;
-                    // if it is not released it leaks PERMANENTLY from the pool (after a few requests
-                    // the pool is exhausted, the endpoint hangs forever).
-                    struct DbGuard { ~DbGuard() { look::release_thread_connections(); } } _db;
                     std::ostringstream sink;
                     VM tvm(sh, sink);
                     tvm.set_globals(std::move(g_copy));
@@ -1390,6 +1385,14 @@ call_dispatch:
                     tvm.set_task(texit);
                     task_exit_enter(texit);   // this thread's task registration (preempt check)
                     struct ExitDone { TaskExit* t; ~ExitDone() { task_exit_done(t); } } _done{texit};
+                    // Returning the DB connection: if db::query is called
+                    // inside the task, get_conn takes a lazy conn for this thread;
+                    // if it is not released it leaks PERMANENTLY from the pool (after a few requests
+                    // the pool is exhausted, the endpoint hangs forever).
+                    // Declared AFTER _done, so it runs BEFORE it: the end of the script waits for _done, and the
+                    // process could go on to exit while the connections were still coming back - the pool map was
+                    // then destroyed under the thread (ThreadSanitizer report in CI, tsan/enforced/t4).
+                    struct DbGuard { ~DbGuard() { look::release_thread_connections(); } } _db;
                     try { tvm.call_closure(*cl_copy, {}); }
                     catch (const std::exception& e) {
                         Logger::instance().log(LogLevel::LOG_ERROR, "VM",

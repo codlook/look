@@ -1553,8 +1553,9 @@ private:
         bool*                          queued; // whoever removes the record sets it to false (under g_fiber_waiters_mtx)
     };
 
-    static std::mutex               g_fiber_waiters_mtx;
-    static std::vector<FiberWaiter> g_fiber_waiters;
+    // references to never-destroyed objects (see g_pools below)
+    static std::mutex&               g_fiber_waiters_mtx;
+    static std::vector<FiberWaiter>& g_fiber_waiters;
 
     static void notify_fiber_waiters(ConnPool* pool) {
         // Wake the first waiter OF THIS POOL — the fiber's while(true) acquire
@@ -1571,11 +1572,19 @@ private:
     }
 };
 
-std::mutex               ConnPool::g_fiber_waiters_mtx;
-std::vector<ConnPool::FiberWaiter> ConnPool::g_fiber_waiters;
+std::mutex&               ConnPool::g_fiber_waiters_mtx = *new std::mutex();
+std::vector<ConnPool::FiberWaiter>& ConnPool::g_fiber_waiters = *new std::vector<ConnPool::FiberWaiter>();
 
-static std::map<std::string, std::shared_ptr<ConnPool>> g_pools;
-static std::mutex                                        g_pools_mtx;
+// Never destroyed (the same rule as in parallel_runtime.cpp): parallel() tasks are detached, and one may still be
+// giving its connections back (release_thread_connections) while main() returns - a script that ends as soon as it
+// has the tasks' results does that. The map was destroyed under it (ThreadSanitizer: data race at exit, seen in CI
+// with tests/tsan/enforced/t4_sqlite_connect.lk). The connections are still closed at exit, under the lock: a task then
+// finds either its pool or nothing.
+static std::map<std::string, std::shared_ptr<ConnPool>>& g_pools = *new std::map<std::string, std::shared_ptr<ConnPool>>();
+static std::mutex&                                        g_pools_mtx = *new std::mutex();
+static struct CloseDbPoolsAtExit {
+    ~CloseDbPoolsAtExit() { std::lock_guard<std::mutex> lk(g_pools_mtx); g_pools.clear(); }
+} g_close_db_pools_at_exit;
 static int                                               g_pool_seq  = 0;
 static std::atomic<int>                                  g_pool_size{0}; // 0 = auto
 
