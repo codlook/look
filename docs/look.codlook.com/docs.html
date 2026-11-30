@@ -4034,7 +4034,7 @@ LOOK_SMTP_DKIM_KEY_FILE=/etc/dkim/myapp.com.private</code></pre>
     <tr><td><code>LOOK_MAIL_DIR</code></td><td>/var/mail/look</td><td>Maildir root — INBOX: <code>&lt;dir&gt;/&lt;user&gt;/inbox</code></td></tr>
     <tr><td><code>LOOK_IMAP_MAX_LITERAL</code></td><td>32 MB</td><td>APPEND literal cap — <code>NO [TOOBIG]</code> <em>without reading</em> if exceeded (OOM prevention)</td></tr>
     <tr><td><code>LOOK_IMAP_MAX_CONN</code> / <code>_MAX_LINE</code> / <code>_MAX_ERRORS</code></td><td>1000 / 8KB / 5</td><td>Connection, line, error limits (DoS). After 3 failed logins from one address, each further LOGIN from it waits 1, 2, 4, 8, then at most 10 s (never blocked; forgotten after 15 min without a failure)</td></tr>
-    <tr><td><code>LOOK_IMAP_MAX_CONNS_IP</code></td><td>10</td><td>Connections from one address that have not logged in; logged-in connections do not count</td></tr>
+    <tr><td><code>LOOK_IMAP_MAX_CONNS_IP</code></td><td>10</td><td>Connections from one address that have not logged in; logged-in connections do not count. An IPv6 client is counted by its /64, here and for failed logins</td></tr>
     <tr><td><code>LOOK_IMAP_IDLE_TIMEOUT</code></td><td>1800</td><td>Idle-connection recv timeout — seconds (RFC autologout). LOGIN must happen within 180 s of the connection, or within this value if it is shorter. A client that takes no data for 60 s is dropped</td></tr>
   </table>
   <div class="callout tip">

@@ -12,6 +12,7 @@
 //   • Concurrent connection + per-session error limit (DoS)
 
 #include "look/imap_server.h"
+#include "look/client_key.h"
 #if !defined(_WIN32)
 #include <poll.h>
 #endif
@@ -232,11 +233,6 @@ struct ImapServer::Impl {
 #endif
             }
         }
-    }
-    static std::string peer_address(const struct sockaddr_storage& a, socklen_t len) {
-        char host[NI_MAXHOST];
-        if (getnameinfo((const struct sockaddr*)&a, len, host, sizeof(host), nullptr, 0, NI_NUMERICHOST) != 0) return "?";
-        return host;
     }
     std::thread         accept_thread;
     std::thread         accept_thread_tls;
@@ -1195,7 +1191,7 @@ struct ImapServer::Impl {
                 continue;
             }
             // the implicit-TLS port starts in TLS: the watcher writes nothing on it
-            const std::string ip = peer_address(peer, peer_len);
+            const std::string ip = client_key(peer);   // IPv4 address, or the IPv6 /64 (look/client_key.h)
             if (!await_login(cfd, ip, implicit_tls)) {
                 if (!implicit_tls) send_all(cfd, "* BYE too many connections from your address\r\n");
                 close(cfd);
