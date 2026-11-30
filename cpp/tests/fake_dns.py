@@ -2,6 +2,9 @@
 """A DNS server for tests: TXT answers for a few names, UDP and TCP on 127.0.0.1:<port>.
 small.test  one ordinary record
 big.test    200 records, about 53 KB: over UDP the answer says "truncated", the resolver asks again over TCP
+long.test   one record of 700 characters, sent as three strings
+loop.test   an answer whose name is a compression pointer to itself
+fail.test   SERVFAIL
 Usage: fake_dns.py <port>
 """
 import socket
@@ -25,6 +28,8 @@ def records(name):
         return ["x" * 250 + str(i) for i in range(200)]
     if name == "small.test":
         return ["v=spf1 -all"]
+    if name == "long.test":
+        return ["y" * 700]
     return []
 
 
@@ -40,6 +45,13 @@ def answer(query, tcp):
     qid = query[:2]
     name, end = name_of(query, 12)
     question = query[12:end + 4]
+    if name == "fail.test":
+        return qid + struct.pack(">HHHHH", 0x8182, 1, 0, 0, 0) + question
+    if name == "loop.test":
+        at = 12 + len(question)
+        rd = txt_rdata("v=spf1 +all")
+        return (qid + struct.pack(">HHHHH", 0x8180, 1, 1, 0, 0) + question
+                + struct.pack(">H", 0xC000 | at) + struct.pack(">HHIH", 16, 1, 60, len(rd)) + rd)
     rrs = records(name)
     body = b""
     for t in rrs:

@@ -29,6 +29,15 @@ int main(int argc, char** argv) {
     };
     check("small.test", 1);
     check("big.test", 200);   // about 53 KB of TXT records, over TCP
+    check("long.test", 1);    // one record in three strings
+    {
+        auto r = look::dns_txt_lookup("long.test");
+        bool ok = r.size() == 1 && r[0] == std::string(700, 'y');
+        std::printf("  %s long.test: the three strings are joined\n", ok ? "OK  " : "FAIL");
+        if (!ok) ++fails;
+    }
+    check("loop.test", 0);    // a name that points to itself: refused, no loop
+    check("fail.test", 0);    // SERVFAIL gives no records (never a made-up "pass")
     std::printf(fails ? "FAIL: large DNS answer\n" : "PASS: a large DNS answer is read inside its buffer\n");
     return fails ? 1 : 0;
 }
