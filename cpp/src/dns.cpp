@@ -13,16 +13,20 @@ namespace look {
 std::vector<std::string> dns_txt_lookup(const std::string& fqdn) {
     std::vector<std::string> results;
 
-    unsigned char answer[4096];
+    // res_query returns the FULL length of the answer even when the buffer is smaller. It was a 4096-byte buffer and
+    // that length went straight to the parser: a larger answer (anyone can publish one for a domain they send mail
+    // from) made it read past the buffer. The buffer holds the largest possible DNS message now, and a length over
+    // it is not parsed.
+    std::vector<unsigned char> answer(65535);
     int len = res_query(fqdn.c_str(), C_IN, T_TXT,
-                        answer, (int)sizeof(answer));
-    if (len < 0) {
+                        answer.data(), (int)answer.size());
+    if (len < 0 || len > (int)answer.size()) {
         // NXDOMAIN or no answer — not an error, just empty
         return results;
     }
 
     ns_msg handle;
-    if (ns_initparse(answer, len, &handle) < 0) return results;
+    if (ns_initparse(answer.data(), len, &handle) < 0) return results;
 
     int count = ns_msg_count(handle, ns_s_an);
     for (int i = 0; i < count; ++i) {

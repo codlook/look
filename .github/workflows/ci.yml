@@ -1438,6 +1438,20 @@ jobs:
           # one address cannot take the server without a password: per-address limit, time to log in, send limit
           bash tests/imap_dos_test.sh build/lk-fcgi 7181
 
+      # Mail checks ask DNS about the sender's domain, which anyone can control: SPF stops at 10 lookups, and an
+      # answer larger than 4096 bytes is read inside its buffer (the test uses its own DNS server, no system change).
+      - name: SPF lookup budget and large DNS answers
+        timeout-minutes: 5
+        run: |
+          cd cpp
+          g++ -std=c++17 -Iinclude tests/spf_lookup_budget_test.cpp -o /tmp/spf && /tmp/spf
+          g++ -std=c++17 -Iinclude tests/dns_large_answer_test.cpp src/dns.cpp -o /tmp/dlt -lresolv
+          python3 tests/fake_dns.py 5390 & dns=$!
+          sleep 1
+          /tmp/dlt 5390; rc=$?
+          kill $dns
+          exit $rc
+
       # Engine parity — these guards existed in the repo but ran in NO workflow
       # (maturity audit 2026-08-11: "guard exists, not in CI" = a regression depends on a
       # manual run). Wired up now. differential = CLI-VM/web-VM 22 categories ×2 identical + golden;

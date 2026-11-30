@@ -5,12 +5,11 @@
 #include <functional>
 #include <memory>
 #include "look/event_loop.h"
+#include "look/spf.h"          // SpfResult, spf_evaluate
 
 namespace look {
 
 // ── Parsed inbound message ────────────────────────────────────────────────────
-
-enum class SpfResult { PASS, SOFTFAIL, FAIL, NEUTRAL, NONE };
 
 struct SmtpMessage {
     std::string         mail_from;      // MAIL FROM:<addr>
