@@ -89,25 +89,31 @@ static std::string canon_header_relaxed(const std::string& name,
     return n + ":" + out;
 }
 
-// Body: remove trailing whitespace per line, strip trailing empty lines,
-// ensure single CRLF terminator
+// Body, "relaxed" (RFC 6376 §3.4.4): in every line each run of spaces and tabs becomes ONE space and trailing ones
+// go; empty lines at the end are dropped; each remaining line ends with CRLF; an empty body stays empty (the single
+// CRLF is the rule of the "simple" form only). The runs inside a line were left as they were and an empty body became
+// CRLF: a receiver computed another body hash, so the signature of any message with indented HTML, a double space or
+// a tab did not verify (tests/dkim_sign_verify.py checks with an independent implementation).
 static std::string canon_body_relaxed(const std::string& body) {
     std::istringstream ss(body);
     std::string line;
     std::vector<std::string> lines;
     while (std::getline(ss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        // Remove trailing WSP
-        size_t e = line.find_last_not_of(" \t");
-        line = (e == std::string::npos) ? "" : line.substr(0, e + 1);
-        lines.push_back(line);
+        std::string squeezed;
+        squeezed.reserve(line.size());
+        bool space = false;
+        for (char c : line) {
+            if (c == ' ' || c == '\t') { space = true; continue; }
+            if (space) { squeezed += ' '; space = false; }   // a run at the end is never written
+            squeezed += c;
+        }
+        lines.push_back(std::move(squeezed));
     }
     // Strip trailing empty lines
     while (!lines.empty() && lines.back().empty()) lines.pop_back();
-    // Rebuild with CRLF, add single trailing CRLF
     std::string out;
     for (auto& l : lines) out += l + "\r\n";
-    if (out.empty()) out = "\r\n"; // empty body = single CRLF per RFC 6376
     return out;
 }
 
