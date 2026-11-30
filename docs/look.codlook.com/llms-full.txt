@@ -4097,7 +4097,7 @@ The embedded SMTP *delivers* the letter to Maildir; to let users read it, enable
 | `LOOK_MAIL_USER` / `_PASS` | — | Single-user fallback if no DB (dev) — constant-time comparison |
 | `LOOK_MAIL_DIR` | /var/mail/look | Maildir root — INBOX: `//inbox` |
 | `LOOK_IMAP_MAX_LITERAL` | 32 MB | APPEND literal cap — `NO [TOOBIG]` *without reading* if exceeded (OOM prevention) |
-| `LOOK_IMAP_MAX_CONN` / `_MAX_LINE` / `_MAX_ERRORS` | 1000 / 8KB / 5 | Connection, line, error limits (DoS) |
+| `LOOK_IMAP_MAX_CONN` / `_MAX_LINE` / `_MAX_ERRORS` | 1000 / 8KB / 5 | Connection, line, error limits (DoS). After 3 failed logins from one address, each further LOGIN from it waits 1, 2, 4, 8, then at most 10 s (never blocked; forgotten after 15 min without a failure) |
 | `LOOK_IMAP_MAX_CONNS_IP` | 10 | Connections from one address that have not logged in; logged-in connections do not count |
 | `LOOK_IMAP_IDLE_TIMEOUT` | 1800 | Idle-connection recv timeout — seconds (RFC autologout). LOGIN must happen within 180 s of the connection, or within this value if it is shorter. A client that takes no data for 60 s is dropped |
 
