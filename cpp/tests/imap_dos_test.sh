@@ -7,7 +7,7 @@
 #   * at most LOOK_IMAP_MAX_CONNS_IP (10) connections per address that have not logged in - logged-in ones do not count;
 #   * LOGIN must happen within 180 s of the connection (or LOOK_IMAP_IDLE_TIMEOUT if shorter), whatever is sent,
 #     also in the middle of a TLS handshake;
-#   * a client that takes no data is dropped within 120 s (send waits of 60 s).
+#   * a client that takes no data for 60 s is dropped.
 # Usage: imap_dos_test.sh <lk-fcgi> [imap-port]     (needs python3, openssl; Linux; about 3 minutes)
 FCGI="$(cd "$(dirname "${1:?usage: $0 <lk-fcgi> [imap-port]}")" && pwd)/$(basename "$1")"
 IPORT="${2:-7181}"; HPORT=$((IPORT + 700))
@@ -75,9 +75,9 @@ if what == "limits":      # default limits
         for _ in range(5000): s.send(b"a NOOP\r\n" * 500)
     except OSError: pass
     t0 = time.time()
-    time.sleep(130)           # read nothing: two send waits of 60 s at most
+    time.sleep(85)            # read nothing: the limit is 60 s without one acknowledged byte
     done, got = closed_within(s, 15)
-    check("a logged-in client that takes no data is dropped within 120 s", done, "still connected after %.0f s" % (time.time() - t0))
+    check("a logged-in client that takes no data is dropped (60 s)", done, "still connected after %.0f s" % (time.time() - t0))
 elif what == "deadline":  # LOOK_IMAP_IDLE_TIMEOUT=6: the time to log in is 6 s
     s = conn(); line(s); t0 = time.time(); got = b""; alive = True
     s.settimeout(0.1)
@@ -140,4 +140,4 @@ sys.exit(0 if ok else 1)
 PY
     stop
 fi
-[ $fail = 0 ] && echo "PASS: one client cannot take the IMAP server without a password" || { echo "FAIL: IMAP DoS limits"; tail -5 "$TMP"/*.log; exit 1; }
+[ $fail = 0 ] && echo "PASS: one client cannot take the IMAP server without a password" || { echo "FAIL: IMAP DoS limits"; tail -n 5 "$TMP"/*.log; exit 1; }

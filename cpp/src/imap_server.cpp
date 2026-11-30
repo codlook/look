@@ -50,6 +50,11 @@ namespace fs = std::filesystem;
 #  include <netinet/in.h>
 #  include <arpa/inet.h>
 #  include <netdb.h>          // getnameinfo (the peer address)
+#  if defined(__linux__)
+#    include <linux/sockios.h>   // SIOCOUTQ
+#    include <linux/tcp.h>       // struct tcp_info with tcpi_bytes_acked
+#    include <sys/ioctl.h>
+#  endif
 #  include <unistd.h>
 #elif defined(_WIN32)
 #  ifndef NOMINMAX
@@ -89,10 +94,11 @@ static int    imap_max_unauth_per_ip() { return (int)env_long("LOOK_IMAP_MAX_CON
 // A connection must log in within this many seconds, counted from accept: 180, or LOOK_IMAP_IDLE_TIMEOUT if that is
 // shorter. The idle timeout alone restarts with every byte, so a client sending a byte now and then never left.
 static long   imap_login_secs()  { long idle = env_long("LOOK_IMAP_IDLE_TIMEOUT", 1800); return idle < 180 ? idle : 180; }
-// Send limit: a send that cannot move any data for this long fails and the session ends; without it a client that
-// never read held the session thread for good. A client that takes nothing is gone within two such waits (120 s,
-// measured: the first wait ends with the part that still fitted into the socket buffer); one that keeps reading,
-// however slowly within the limit, stays.
+// A client that takes no data for this long is dropped; without a limit a client that never read held the session
+// thread for good. On Linux the watcher measures exactly that (data waiting, not one more byte acknowledged). The
+// socket's send timeout alone does not: it restarts with every wait, and how often a stalled send gets one more
+// piece into the buffer depends on the kernel (measured: dropped after 120 s on one, still open after 148 s on
+// another). It stays as the limit on other systems.
 static constexpr int IMAP_SEND_TIMEOUT_SECS = 60;
 static size_t imap_max_line()    { return (size_t)env_long("LOOK_IMAP_MAX_LINE",    8 * 1024); }
 static size_t imap_max_literal() { return (size_t)env_long("LOOK_IMAP_MAX_LITERAL", 32 * 1024 * 1024); }
@@ -118,6 +124,30 @@ struct ImapServer::Impl {
     std::unordered_map<int, Unauth>      unauth;          // by descriptor
     std::unordered_map<std::string, int> unauth_per_ip;
     std::thread                          watch_thread;
+    // Every open connection, for the send limit: how much the peer had acknowledged and since when it has not moved
+    // while data was waiting. Same rule as unauth: removed (under wait_mtx) before the descriptor is closed.
+    struct Stall { unsigned long long acked = 0; std::chrono::steady_clock::time_point since; bool waiting = false; };
+    std::unordered_map<int, Stall>       live;
+    void opened(int fd) { std::lock_guard<std::mutex> lk(wait_mtx); live[fd] = Stall{}; }
+    void closing(int fd) { std::lock_guard<std::mutex> lk(wait_mtx); live.erase(fd); }
+    void drop_stalled(std::chrono::steady_clock::time_point now) {   // under wait_mtx
+#if defined(__linux__)
+        for (auto& [fd, st] : live) {
+            int queued = 0;
+            struct tcp_info ti{};
+            socklen_t len = sizeof(ti);
+            if (ioctl(fd, SIOCOUTQ, &queued) != 0 || queued <= 0 ||
+                getsockopt(fd, IPPROTO_TCP, TCP_INFO, &ti, &len) != 0) { st.waiting = false; continue; }
+            if (!st.waiting || ti.tcpi_bytes_acked != st.acked) { st.waiting = true; st.acked = ti.tcpi_bytes_acked; st.since = now; continue; }
+            if (now - st.since >= std::chrono::seconds(IMAP_SEND_TIMEOUT_SECS)) {
+                ::shutdown(fd, SHUT_RDWR);   // a blocked send fails, the session ends and closes the descriptor
+                st.since = now;
+            }
+        }
+#else
+        (void)now;
+#endif
+    }
 
     // false: the address already has its share of connections waiting for LOGIN
     bool await_login(int fd, const std::string& ip, bool tls) {
@@ -149,6 +179,7 @@ struct ImapServer::Impl {
         while (running.load()) {
             wait_cv.wait_for(lk, std::chrono::milliseconds(500));
             const auto now = std::chrono::steady_clock::now();
+            drop_stalled(now);
             for (auto& [fd, u] : unauth) {
                 if (u.expired || now < u.deadline) continue;
                 u.expired = true;
@@ -598,6 +629,7 @@ struct ImapServer::Impl {
             ~ConnGuard() {
                 if (g_tls) { SSL_shutdown(g_tls); SSL_free(g_tls); g_tls = nullptr; }
                 self.login_done(fd);    // before close: the descriptor number may be reused at once
+                self.closing(fd);
                 self.conn_count--; close(fd);
             }
         } guard{*this, fd};
@@ -1129,6 +1161,7 @@ struct ImapServer::Impl {
                 continue;
             }
             conn_count++;
+            opened(cfd);
             std::thread([this, cfd, implicit_tls]() { run_session(cfd, implicit_tls); }).detach();
         }
     }
