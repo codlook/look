@@ -1,7 +1,6 @@
 #include "look/smtp_server.h"
 #include "look/event_loop.h"
 #include "look/logger.h"
-#include "look/dns.h"
 #include "look/dkim.h"
 #include "look/smtp_parse.h"   // smtp_extract_addr + smtp_verb (exposes the seam — pure, fuzzed)
 #include "look/mysql_client.h"
@@ -529,33 +528,6 @@ static std::string smtp_wire(SmtpSession* s, const std::string& plain) {
 
 // ── SMTP command tokenizer → look/smtp_parse.h (smtp_verb) ─────────────────────
 
-// ── SPF check (RFC 7208) ──────────────────────────────────────────────────────
-
-// Evaluation: look/spf.h (at most 10 DNS lookups for the whole check).
-static SpfResult spf_check(const std::string& mail_from,
-                            const std::string& remote_ip) {
-    // Extract domain from MAIL FROM address
-    size_t at = mail_from.rfind('@');
-    if (at == std::string::npos || at + 1 >= mail_from.size())
-        return SpfResult::NONE;
-    std::string domain = mail_from.substr(at + 1);
-    // Strip trailing '>' if present
-    if (!domain.empty() && domain.back() == '>') domain.pop_back();
-
-    std::vector<std::string> txts;
-    try { txts = dns_txt_lookup(domain); }
-    catch (...) { return SpfResult::NONE; }
-
-    for (auto& t : txts) {
-        if (t.find("v=spf1") != std::string::npos)
-        {
-            SpfBudget budget;
-            return spf_evaluate(t, remote_ip, dns_txt_lookup, budget);
-        }
-    }
-    return SpfResult::NONE; // no SPF record
-}
-
 // ── Worker thread pool ────────────────────────────────────────────────────────
 
 struct WorkItem {
@@ -621,13 +593,6 @@ private:
                 item = std::move(queue.front());
                 queue.pop();
             }
-            // SPF — blocking DNS is safe here (worker thread, not EventLoop)
-            item.msg.spf = spf_check(item.msg.mail_from, item.msg.remote_ip);
-            if (item.msg.spf == SpfResult::FAIL) {
-                Logger::instance().log(LogLevel::LOG_WARN, "smtp",
-                    "SPF FAIL for " + item.msg.mail_from + " from " + item.msg.remote_ip);
-            }
-
             // DKIM sign outbound: authenticated submission (:587) with key configured.
             // tls_active is checked only when ssl_ctx exists; without a cert,
             // auth still works so we still sign.
@@ -660,12 +625,6 @@ private:
                     Logger::instance().log(LogLevel::LOG_WARN, "smtp",
                         std::string("DKIM sign failed: ") + ex.what());
                 }
-            }
-
-            // DKIM verify inbound — also safe on worker thread
-            if (!item.msg.data.empty()) {
-                try { item.msg.dkim_ok = dkim_verify(item.msg.data); }
-                catch (...) { item.msg.dkim_ok = false; }
             }
 
             bool ok = false;

@@ -1,5 +1,5 @@
 #pragma once
-// SMTP pure parsers — "unstitch" (the pg_parse.h / dkim_tag.h pattern): separate the network-fed,
+// SMTP pure parsers — "unstitch" (the pg_parse.h pattern): separate the network-fed,
 // PRE-AUTH parse logic from I/O → a single definition (no drift), fuzz + table test possible.
 // smtp_server.cpp includes this header; there is NO separate .cpp/.static definition.
 //

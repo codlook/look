@@ -29,13 +29,4 @@ std::string dkim_sign(const std::vector<DkimHeader>& headers,
                       const std::string& selector,
                       const std::string& private_key_pem);
 
-// ── DKIM verify ───────────────────────────────────────────────────────────────
-// Verifies the DKIM-Signature header(s) in a raw RFC 5322 message.
-// Returns true if at least one valid signature found.
-// Uses dns_txt_lookup() to fetch the public key.
-bool dkim_verify(const std::string& raw_message);
-
-// SEAM: takes the public key DIRECTLY (no DNS) — for the test/bypass table. dkim_verify delegates to this.
-bool dkim_verify_with_key(const std::string& raw_message, const std::string& pubkey_pem);
-
 } // namespace look

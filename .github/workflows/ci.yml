@@ -1364,26 +1364,6 @@ jobs:
           TZ=America/New_York ./build/lk tests/date_dst_test.lk
           TZ=UTC ./build/lk tests/date_dst_test.lk
 
-      # DKIM tag-parser (1) KAT — is RFC 6376 tag splitting correct (h= inside bh= must not collide).
-      # Pure parser (look/dkim_tag.h), with a positive control: the old find() parser is broken at (1).
-      - name: DKIM tag-parser KAT
-        timeout-minutes: 10
-        run: |
-          cd cpp
-          g++ -std=c++17 -Iinclude tests/dkim_tag_test.cpp -o /tmp/dkim_tag_test
-          /tmp/dkim_tag_test
-
-      # DKIM verify table test — seam (dkim_verify_with_key) + (2) multiple-From FAIL-SAFE.
-      # Positive control (valid signature→TRUE) + both directions multiple-From→FALSE. RED if a refactor breaks this
-      # fail-safe behaviour (find/rfind approaching the same From).
-      - name: DKIM verify table (seam + multiple From)
-        timeout-minutes: 10
-        run: |
-          cd cpp
-          g++ -std=c++17 -Iinclude tests/dkim_verify_test.cpp src/dkim.cpp src/dns.cpp \
-            -lssl -lcrypto -lresolv -o /tmp/dkim_verify_test
-          /tmp/dkim_verify_test
-
       # SMTP address parser table test — seam (look/smtp_parse.h) + past bugs (bare
       # address, <> null-sender, nested '<') locked. ASan+UBSan: adversarial + 100K inputs with no
       # OOB/crash. Network-facing PRE-AUTH code; RED if a refactor breaks robustness.
@@ -1437,20 +1417,6 @@ jobs:
           bash tests/imap_test.sh build/lk-fcgi 7157
           # one address cannot take the server without a password: per-address limit, time to log in, send limit
           bash tests/imap_dos_test.sh build/lk-fcgi 7181
-
-      # Mail checks ask DNS about the sender's domain, which anyone can control: SPF stops at 10 lookups, and an
-      # answer larger than 4096 bytes is read inside its buffer (the test uses its own DNS server, no system change).
-      - name: SPF lookup budget and large DNS answers
-        timeout-minutes: 5
-        run: |
-          cd cpp
-          g++ -std=c++17 -Iinclude tests/spf_lookup_budget_test.cpp -o /tmp/spf && /tmp/spf
-          g++ -std=c++17 -Iinclude tests/dns_large_answer_test.cpp src/dns.cpp -o /tmp/dlt -lresolv
-          python3 tests/fake_dns.py 5390 & dns=$!
-          sleep 1
-          /tmp/dlt 5390; rc=$?
-          kill $dns
-          exit $rc
 
       # Engine parity — these guards existed in the repo but ran in NO workflow
       # (maturity audit 2026-08-11: "guard exists, not in CI" = a regression depends on a

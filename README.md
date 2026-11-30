@@ -242,9 +242,10 @@ compiling to native machine code is not a goal.
 - **Mail servers are opt-in and unequal in maturity.** Neither listens unless you
   set `LOOK_SMTP_PORT` / `LOOK_IMAP_PORT`.
   **SMTP is production-shaped**: relay is denied to unauthenticated senders, `SIZE`
-  and recipient caps are *enforced* (not just advertised), SPF is checked and DKIM
-  is both signed and verified — but there is no greylisting or spam scoring, so
-  put it behind a filter if you accept mail from the open internet.
+  and recipient caps are *enforced* (not just advertised) and outgoing mail is signed
+  with DKIM — but incoming mail is not checked (no SPF or DKIM verification, no
+  greylisting or spam scoring), so put it behind a filter if you accept mail from the
+  open internet.
   **IMAP is Milestone 1**: it serves a read-only INBOX (SELECT/FETCH/SEARCH/STORE/
   EXPUNGE/APPEND/IDLE) and is meant as a webmail backend. It has **no persistent
   UIDs**, so `UID`, `CREATE`, `DELETE` and `RENAME` are answered with an explicit

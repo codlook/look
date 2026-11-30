@@ -5,7 +5,6 @@
 #include <functional>
 #include <memory>
 #include "look/event_loop.h"
-#include "look/spf.h"          // SpfResult, spf_evaluate
 
 namespace look {
 
@@ -18,8 +17,6 @@ struct SmtpMessage {
     std::string         remote_ip;      // connecting client IP
     bool                tls           = false; // STARTTLS was negotiated
     bool                authenticated = false; // AUTH PLAIN succeeded on :587
-    SpfResult           spf = SpfResult::NONE; // result of SPF check
-    bool                dkim_ok = false;       // DKIM-Signature verified
 };
 
 // ── Delivery handler ──────────────────────────────────────────────────────────

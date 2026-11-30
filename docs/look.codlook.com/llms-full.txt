@@ -4242,7 +4242,7 @@ LOOK_MAIL_DIR=/var/mail/look
 
  - **Verification:** ASan+UBSan fuzz (malformed literal/seq-set/tokenizer/traversal) → **0 UB, 0 crashes**; end-to-end SMTP↔IMAP interop test passed.
 
-> Detailed reference: `docs/imap-server.md` (IMAP) and `docs/smtp-server.md` (SMTP + DKIM/SPF). To create a mail user, standard `db::exec` + `auth::hash` is enough — there's no separate management module.
+> Detailed reference: `docs/imap-server.md` (IMAP) and `docs/smtp-server.md` (SMTP + outbound DKIM signing). To create a mail user, standard `db::exec` + `auth::hash` is enough — there's no separate management module.
 
 ## FastCGI Warm Start
 

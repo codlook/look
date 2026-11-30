@@ -4183,7 +4183,7 @@ LOOK_MAIL_DIR=/var/mail/look</code></pre>
   </ul>
 
   <div class="callout tip">
-    <p>Detailed reference: <code>docs/imap-server.md</code> (IMAP) and <code>docs/smtp-server.md</code> (SMTP + DKIM/SPF). To create a mail user, standard <code>db::exec</code> + <code>auth::hash</code> is enough — there's no separate management module.</p>
+    <p>Detailed reference: <code>docs/imap-server.md</code> (IMAP) and <code>docs/smtp-server.md</code> (SMTP + outbound DKIM signing). To create a mail user, standard <code>db::exec</code> + <code>auth::hash</code> is enough — there's no separate management module.</p>
   </div>
 </section>
 

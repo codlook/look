@@ -122,7 +122,7 @@ v=DKIM1; k=rsa; p=<public_key_base64>
 |---------|--------|
 | Open relay prevention | Unauthenticated relay outside `LOOK_SMTP_LOCAL_DOMAINS` → `550 5.7.1 Relay access denied — set LOOK_SMTP_LOCAL_DOMAINS` |
 | DKIM signing | If AUTH succeeded or the session is TLS, and both `LOOK_SMTP_DKIM_KEY_FILE` and `LOOK_SMTP_DKIM_DOMAIN` are set → `DKIM-Signature: v=1; a=rsa-sha256` is added |
-| SPF check | Incoming messages go through an SPF check (RFC 7208); an SPF `FAIL` is logged as a warning, the message is not rejected |
+| No sender checks | Incoming messages are not checked with SPF or DKIM (and no DNS query is made for them); put a filtering relay in front if you accept mail from the open internet |
 | PBKDF2-HMAC-SHA256 | AUTH passwords in `pbkdf2$sha256$100000$...` format — compatible with `auth::hash()` |
 | Per-IP connection limit | More than `LOOK_SMTP_MAX_CONNS_IP` connections from one IP → `421 4.3.2 Too many connections from your IP` |
 | Slowloris | Silent connections are closed after `LOOK_SMTP_IDLE_TIMEOUT` seconds; a single line is capped at 64 KB (`500 5.5.2 Line too long`) |

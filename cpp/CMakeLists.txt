@@ -200,7 +200,7 @@ set(LOOK_CORE
 if(WIN32)
     list(APPEND LOOK_CORE src/mail_win.cpp)
 else()
-    list(APPEND LOOK_CORE src/smtp_server.cpp src/imap_server.cpp src/dkim.cpp src/dns.cpp)
+    list(APPEND LOOK_CORE src/smtp_server.cpp src/imap_server.cpp src/dkim.cpp)
 endif()
 
 add_executable(look
@@ -275,7 +275,6 @@ if(WIN32)
     set_target_properties(look-fcgi PROPERTIES OUTPUT_NAME "lk-fcgi")
 else()
     # Linux: pthread (std::filesystem, socket), dl (sqlite3 dlopen), ssl+crypto (http:: TLS)
-    # resolv: dns_txt_lookup() via res_query() — DKIM + SPF
     find_package(Threads REQUIRED)
     # Portable single binary: link OpenSSL STATICALLY (ON by default).
     # A binary built on AlmaLinux 8 (OpenSSL 1.1) did not run on Ubuntu 22.04+ (OpenSSL 3.0)
@@ -339,9 +338,9 @@ else()
         endif()
     endif()
     # Static libcrypto.a may need dlopen + zlib → dl, z added
-    target_link_libraries(look      Threads::Threads dl OpenSSL::SSL OpenSSL::Crypto resolv)
-    target_link_libraries(look-cgi  Threads::Threads dl OpenSSL::SSL OpenSSL::Crypto resolv)
-    target_link_libraries(look-fcgi Threads::Threads dl OpenSSL::SSL OpenSSL::Crypto resolv)
+    target_link_libraries(look      Threads::Threads dl OpenSSL::SSL OpenSSL::Crypto)
+    target_link_libraries(look-cgi  Threads::Threads dl OpenSSL::SSL OpenSSL::Crypto)
+    target_link_libraries(look-fcgi Threads::Threads dl OpenSSL::SSL OpenSSL::Crypto)
     target_link_libraries(imap-m1-test Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
     if(LOOK_STATIC_SSL)
         # Static OpenSSL 1.1 libcrypto may depend on zlib symbols
