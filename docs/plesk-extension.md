@@ -167,6 +167,13 @@ Older entries without `env` or `memory` mean no env file and an automatic memory
 release status of each site is written by root to `/opt/look/conf/status/<svc>.json`; the panel
 only reads it.
 
+Removing the extension deletes the module var directory but leaves the site services running. When
+it is installed again with no site registered, the install recognises the sites from the units the
+extension wrote and writes the list again. A site that was stopped in the panel is listed but not
+started. A unit that cannot be recognised is left as it is and named in the install output and in
+the panel: it stays on its old LOOK and receives no fixes until the domain is added again. A site
+removed in the panel has no unit and does not come back.
+
 ---
 
 ## Root operations (no sudo)

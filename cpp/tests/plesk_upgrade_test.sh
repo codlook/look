@@ -106,6 +106,52 @@ out="$(hook app.site.com "$A/index.lk" 2 http 9150 "" "")"; rc=$?
 check "exit 0 when every service could be rewritten" '[ "$rc" = 0 ]'
 check "the service runs as the domain's user"       'grep -qx "User=site.com_a1" "$SYS/look-app-site-com.service"'
 
+echo "== installed again with no record: the sites are recognised from their units =="
+REC=/usr/local/psa/var/modules/look-lang/domains.json
+id psaadm >/dev/null 2>&1 || useradd -r -M -s /sbin/nologin psaadm
+getent group psaadm >/dev/null || groupadd psaadm
+reset_sandbox
+rm -rf /usr/local/psa/var/modules/look-lang
+mkdir -p "$A" /var/www/vhosts/site.com/stopped.site.com /var/www/vhosts/site.com/gone.site.com
+C=/var/www/vhosts/site.com/stopped.site.com
+printf 'route("GET", "/", fn() => "a")\n' > "$A/index.lk"; cp "$A/index.lk" "$C/index.lk"
+printf 'X=1\n' > "$A/.look.env"
+chown -R site.com_a1:psacln /var/www/vhosts/site.com
+mkdir -p /opt/look/releases/1.0.1-1111111
+printf '#!/bin/bash\necho "LOOK 1.0.1 (1111111, linux/amd64)"\n' > /opt/look/releases/1.0.1-1111111/lk-fcgi
+cp /opt/look/releases/1.0.1-1111111/lk-fcgi /opt/look/releases/1.0.1-1111111/lk; chmod 755 /opt/look/releases/1.0.1-1111111/*
+O=/opt/look/releases/1.0.1-1111111
+new_unit() { # <domain> <ExecStart> [<extra line>] — a unit as the current extension writes it
+    printf '[Unit]\nDescription=LOOK FastCGI - %s\n\n[Service]\nUser=site.com_a1\nExecStart=%s\n%s\n' "$1" "$2" "${3:-}" > "$SYS/look-$(echo "$1" | tr . -).service"
+}
+new_unit app.site.com "/bin/bash /opt/look/look-env /var/www/vhosts/site.com/.look/look-app-site-com.secret /bin/bash /opt/look/look-env $A/.look.env $O/lk-fcgi --mode http --bind 127.0.0.1 --port 9150 --workers 3 --script $A/index.lk" "MemoryMax=512M"
+new_unit stopped.site.com "$O/lk-fcgi --port 9151 --workers 2 --script $C/index.lk"
+new_unit gone.site.com "$O/lk-fcgi --port 9152 --workers 2 --script /var/www/vhosts/site.com/gone.site.com/index.lk"
+mkdir -p /opt/look/conf/status
+printf '{"held": false, "behind": false}\n' > /opt/look/conf/status/look-gone-site-com.json
+# systemctl: stopped.site.com was stopped in the panel (disabled)
+printf '#!/bin/bash\necho "systemctl $*" >> %s\n[ "$1" = is-enabled ] && [[ "$*" == *look-stopped-site-com* ]] && exit 1\nexit 0\n' "$LOG" > /usr/bin/systemctl
+out="$(hook)"; rc=$?
+echo "$out" | sed 's/^/       | /'
+check "exit 0 (exit $rc)"                                   '[ "$rc" = 0 ]'
+check "the record is written, owned by the panel user"       '[ "$(stat -c %U:%G:%a "$REC")" = psaadm:psaadm:644 ]'
+check "with the site's settings"                             'grep -q "\"domain\": \"app.site.com\", \"script\": \"$A/index.lk\", \"env\": \"$A/.look.env\", \"workers\": 3, \"mode\": \"http\", \"port\": 9150, \"memory\": \"512M\"" "$REC"'
+check "the site is moved to the new LOOK"                    'grep -q "releases/1.0.99-abcdef0/lk-fcgi" "$SYS/look-app-site-com.service"'
+check "its env file and memory limit are kept"               'grep -q "look-env $A/.look.env " "$SYS/look-app-site-com.service" && grep -qx "MemoryMax=512M" "$SYS/look-app-site-com.service"'
+check "a stopped site is registered but not started"         'grep -q stopped.site.com "$REC" && ! grep -Eq "(restart|start|enable) look-stopped-site-com" "$LOG"'
+check "and its status says it was not moved"                 'grep -q "\"held\": true" /opt/look/conf/status/look-stopped-site-com.json'
+check "a unit that cannot be recognised is not registered"   '! grep -q gone.site.com "$REC"'
+check "it is left alone and named in the output"             '[[ "$out" == *"look-gone-site-com (gone.site.com) is NOT managed"* ]] && ! grep -q "stop look-gone" "$LOG" && [ ! -e /var/www/vhosts/site.com/gone.site.com/index.lk ]'
+check "and listed for the panel"                             'grep -q "^look-gone-site-com|gone.site.com|1.0.1-1111111|" /opt/look/conf/unmanaged'
+check "its old status no longer says up to date"             'grep -q "\"held\": true" /opt/look/conf/status/look-gone-site-com.json'
+check "the release it runs is not deleted"                   '[ -x "$O/lk-fcgi" ]'
+
+echo "== with a record, units are not read =="
+: > "$LOG"; printf '[{"domain": "app.site.com"}]\n' > "$REC"; before="$(cat "$REC")"
+out="$(hook app.site.com "$A/index.lk" 3 http 9150 "" "")"; rc=$?
+check "the record is left as it is" '[ "$(cat "$REC")" = "$before" ]'
+check "a unit the panel does not list is named"  '[[ "$out" == *"look-stopped-site-com (stopped.site.com) is NOT managed"* ]]'
+
 echo "== failures are not silent =="
 reset_sandbox
 rm -f "$MOD"/bin/*

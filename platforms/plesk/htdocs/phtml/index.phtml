@@ -336,6 +336,13 @@ $icons = [
             <button class="lk-btn lk-btn-sm" onclick="lkRefresh()">Refresh</button>
             <button class="lk-btn lk-btn-sm lk-btn-primary" onclick="lkNav('apps');lkScrollAdd()">New Domain</button>
           </div>
+          <?php foreach ($unmanaged ?? [] as $u): ?>
+            <div class="lk-held-box" style="margin:0 14px 12px">
+              <b><?= htmlspecialchars($u['domain']) ?> is not managed by this extension and receives no fixes, security fixes included.</b>
+              Its service <?= htmlspecialchars($u['svc']) ?> still runs LOOK <?= htmlspecialchars($u['release'] ?: 'unknown') ?>:
+              <?= htmlspecialchars($u['reason']) ?>. Add the domain again to move it to the installed LOOK.
+            </div>
+          <?php endforeach; ?>
           <div style="overflow-x:auto"><table class="lk-table">
             <thead><tr><th>Domain</th><th>Status</th><th>Port</th><th>Last Deploy</th><th>Configuration</th></tr></thead>
             <tbody id="lkDash">
@@ -383,6 +390,13 @@ $icons = [
             <button class="lk-btn lk-btn-sm" onclick="lkRefresh()">Refresh</button>
             <button class="lk-btn lk-btn-sm lk-btn-primary" onclick="lkScrollAdd()">Add Domain</button>
           </div>
+          <?php foreach ($unmanaged ?? [] as $u): ?>
+            <div class="lk-held-box" style="margin:0 14px 12px">
+              <b><?= htmlspecialchars($u['domain']) ?> is not managed by this extension and receives no fixes, security fixes included.</b>
+              Its service <?= htmlspecialchars($u['svc']) ?> still runs LOOK <?= htmlspecialchars($u['release'] ?: 'unknown') ?>:
+              <?= htmlspecialchars($u['reason']) ?>. Add the domain again to move it to the installed LOOK.
+            </div>
+          <?php endforeach; ?>
           <div style="overflow-x:auto"><table class="lk-table">
             <thead><tr><th>Domain</th><th>Status</th><th>Port</th><th>Script</th><th>Configuration</th><th style="text-align:right">Actions</th></tr></thead>
             <tbody id="lkTbody">
@@ -413,7 +427,10 @@ $icons = [
               </tr>
               <?php if ($rs && (!empty($rs['held']) || !empty($rs['behind']))): $check_lines = check_lines((string)($rs['check'] ?? '')); $behind = empty($rs['held']); ?>
               <tr class="lk-held" id="lkheld-<?= $sv ?>"><td colspan="6"><div class="lk-held-box<?= $behind ? ' behind' : '' ?>">
-                <?php if ($behind): ?>
+                <?php if (($rs['reason'] ?? '') === 'not-moved'): ?>
+                <b>This site still runs LOOK <?= htmlspecialchars((string)$rs['release']) ?> and receives no fixes, security fixes included.</b>
+                It was not moved when LOOK <?= htmlspecialchars((string)$rs['latest']) ?> was installed:
+                <?php elseif ($behind): ?>
                 <b>This site runs LOOK <?= htmlspecialchars((string)$rs['release']) ?>, the newest release its code passes, and gets that release line's fixes.</b>
                 The newest LOOK, <?= htmlspecialchars((string)$rs['latest']) ?>, does not accept the site's code yet
                 (<code>lk --check</code>). Fix these lines, then check again to move to it:

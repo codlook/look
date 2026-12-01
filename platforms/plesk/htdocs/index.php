@@ -118,6 +118,20 @@ function check_lines(string $out): array {
     }
     return array_slice($rows, 0, 50);
 }
+// Services of this extension that the last install did not manage (sbin/look-setup writes the list): only the
+// ones that still exist and are still not registered.
+function unmanaged_services(array $domains): array {
+    $f = LOOK_CONF . '/unmanaged';
+    if (!is_file($f)) return [];
+    $registered = array_column($domains, 'svc');
+    $out = [];
+    foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        [$svc, $domain, $release, $reason] = array_pad(explode('|', $line, 4), 4, '');
+        if (!valid_svc($svc) || in_array($svc, $registered, true) || !is_file("/etc/systemd/system/$svc.service")) continue;
+        $out[] = compact('svc', 'domain', 'release', 'reason');
+    }
+    return $out;
+}
 function release_map(array $domains): array {
     $m = [];
     foreach ($domains as $d) { if (!empty($d['svc']) && ($st = release_status((string)$d['svc']))) $m[$d['svc']] = $st; }
@@ -367,4 +381,5 @@ $look_ver      = look_version();
 $bin_ok        = file_exists(LOOK_BIN) || is_link(LOOK_BIN);
 $stats         = system_stats();
 $releases      = release_map($domains);
+$unmanaged     = unmanaged_services($domains);
 include __DIR__ . '/phtml/index.phtml';
