@@ -1364,18 +1364,6 @@ jobs:
           TZ=America/New_York ./build/lk tests/date_dst_test.lk
           TZ=UTC ./build/lk tests/date_dst_test.lk
 
-      # Outgoing DKIM signatures verify with an independent implementation (dkimpy): indented bodies, runs of
-      # spaces and tabs, empty bodies. No DNS is asked (the test hands the public key to the verifier).
-      - name: DKIM signatures verify with dkimpy
-        timeout-minutes: 10
-        run: |
-          cd cpp
-          python3 -m venv /tmp/dkim-venv && /tmp/dkim-venv/bin/pip install -q dkimpy==1.1.8
-          openssl genrsa -out /tmp/dkim.pem 2048 && openssl rsa -in /tmp/dkim.pem -pubout -out /tmp/dkim.pub
-          g++ -std=c++17 -Iinclude tests/dkim_sign_test.cpp src/dkim.cpp -lcrypto -o /tmp/dkim_sign_test
-          mkdir -p /tmp/dkim-out && /tmp/dkim_sign_test /tmp/dkim.pem /tmp/dkim-out
-          /tmp/dkim-venv/bin/python tests/dkim_sign_verify.py /tmp/dkim.pub /tmp/dkim-out
-
       # SMTP address parser table test — seam (look/smtp_parse.h) + past bugs (bare
       # address, <> null-sender, nested '<') locked. ASan+UBSan: adversarial + 100K inputs with no
       # OOB/crash. Network-facing PRE-AUTH code; RED if a refactor breaks robustness.
@@ -1617,7 +1605,7 @@ jobs:
           /tmp/mra
 
       # SHA-256 / HMAC / PBKDF2 RFC known-answer — seam (look/crypto_sha256.h). This trio
-      # feeds JWT(HS256)/DKIM/session/auth; "pin to the SPEC, not to its own output": NIST SHA-256
+      # feeds JWT(HS256)/session/auth; "pin to the SPEC, not to its own output": NIST SHA-256
       # + RFC 4231 HMAC + RFC 7914 PBKDF2 vectors. POSITIVE-CONTROLLED. NO new builtin.
       - name: SHA-256/HMAC/PBKDF2 RFC-KAT (seam)
         timeout-minutes: 10

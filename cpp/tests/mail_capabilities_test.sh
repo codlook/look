@@ -127,7 +127,10 @@ if cert:
         check(caps_of(t) == known | {"AUTH"}, "[SMTP submission STARTTLS] after TLS AUTH is advertised")
         check(one(t, b"AUTH PLAIN " + base64.b64encode(b"\0u@localhost\0wrong") + b"\r\n").startswith("535"), "[SMTP submission STARTTLS] a wrong password is refused")
         check(one(t, b"AUTH PLAIN " + cred + b"\r\n").startswith("235"), "[SMTP submission STARTTLS] the right password is accepted")
-        a = one(t, b"MAIL FROM:<u@localhost>\r\n"); b = one(t, b"RCPT TO:<u@localhost>\r\n"); c = one(t, b"DATA\r\n")
+        a = one(t, b"MAIL FROM:<u@localhost>\r\n")
+        x = one(t, b"RCPT TO:<someone@outside.test>\r\n")
+        check(x.startswith("550") and "does not send" in x, "[SMTP submission STARTTLS] a logged-in sender cannot address another domain: nothing would send it", x)
+        b = one(t, b"RCPT TO:<u@localhost>\r\n"); c = one(t, b"DATA\r\n")
         d = one(t, b"Subject: SUBTLS\r\n\r\nx\r\n.\r\n", 6)
         check(a.startswith("250") and b.startswith("250") and c.startswith("354") and d.startswith("250") and wait_for(b"Subject: SUBTLS"),
               "[SMTP submission STARTTLS] an authenticated message over TLS is delivered", [a, b, c, d])
@@ -139,6 +142,10 @@ else:
     check(one(s, b"AUTH PLAIN " + base64.b64encode(b"\0u@localhost\0wrong") + b"\r\n").startswith("535"), "[SMTP AUTH] a wrong password is refused")
     check(one(s, b"AUTH PLAIN " + cred + b"\r\n").startswith("235"), "[SMTP AUTH] the right password is accepted")
     check(one(s, b"MAIL FROM:<u@localhost>\r\n").startswith("250"), "[SMTP AUTH] MAIL after AUTH is accepted")
+    for rcpt in (b"someone@outside.test", b"justaname"):
+        x = one(s, b"RCPT TO:<" + rcpt + b">\r\n")
+        check(x.startswith("550") and "does not send" in x, "[SMTP AUTH] a logged-in sender cannot address %s: nothing would send it" % rcpt.decode(), x)
+    check(one(s, b"RCPT TO:<u@localhost>\r\n").startswith("250"), "[SMTP AUTH] a local recipient is accepted")
     # AUTH PLAIN/LOGIN only encodes the password. Without encryption it is offered to this
     # machine only: a connection that arrives from any other address must not be offered AUTH
     # and must be refused, with the right password too (1.0.18 accepted it from anywhere).

@@ -20,7 +20,7 @@ Add to your `.env` file:
 ```
 # --- Incoming mail chain (SMTP receives → Maildir → IMAP serves) ---
 LOOK_SMTP_PORT=25                 # MTA (server→server delivery)
-LOOK_SMTP_SUB_PORT=587            # Submission (authenticated outgoing)
+LOOK_SMTP_SUB_PORT=587            # Submission (AUTH required; local recipients only)
 LOOK_SMTP_LOCAL_DOMAINS=myapp.com # local domains (open relay prevention)
 
 LOOK_IMAP_PORT=143                # IMAP (upgraded with STARTTLS)
@@ -124,7 +124,7 @@ snapshot — sequence numbers within a session stay fixed, as RFC 3501 requires.
 ## User Database (`mail_users`) — Shared with SMTP
 
 IMAP LOGIN uses **the same table and the same pbkdf2 verification** as SMTP AUTH.
-A single user record is valid for both outgoing (SMTP submission) and incoming (IMAP) mail.
+A single user record is valid for both SMTP submission and IMAP. (The SMTP server only receives: it does not send to other domains.)
 
 ```sql
 CREATE TABLE mail_users (

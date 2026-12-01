@@ -194,13 +194,13 @@ set(LOOK_CORE
     ${LOOK_FIBER}
 )
 
-# Server features that depend on OpenSSL (SMTP/IMAP/DKIM/DNS) are POSIX-only.
+# Server features that depend on OpenSSL (SMTP/IMAP) are POSIX-only.
 # Windows = development environment (XAMPP): no mail SERVER, http:: uses Schannel,
 # minimal external runtime dependencies (no OpenSSL DLL). deliver_maildir lives in mail_win.cpp on Windows.
 if(WIN32)
     list(APPEND LOOK_CORE src/mail_win.cpp)
 else()
-    list(APPEND LOOK_CORE src/smtp_server.cpp src/imap_server.cpp src/dkim.cpp)
+    list(APPEND LOOK_CORE src/smtp_server.cpp src/imap_server.cpp)
 endif()
 
 add_executable(look

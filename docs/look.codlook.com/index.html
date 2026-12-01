@@ -191,7 +191,7 @@
       <div class="fcard">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></div>
         <h3>Embedded SMTP + IMAP</h3>
-        <p>No external service needed to send email. A <b>built-in SMTP server</b> with STARTTLS, plus an IMAP server.</p>
+        <p>A <b>built-in SMTP server</b> receives your domain's mail (STARTTLS), an IMAP server serves it; <code>mail::</code> sends through a provider.</p>
       </div>
       <div class="fcard">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 4 6v6c0 5 3.4 8 8 10 4.6-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
@@ -229,7 +229,7 @@
       <div class="rcard"><span class="badge">VM</span><h4>Bytecode VM</h4><p>AST → register bytecode → switch dispatch. The only engine, in every mode — no second engine, no fallback.</p></div>
       <div class="rcard"><span class="badge">Security</span><h4>crypto:: + auth:: + JWT</h4><p><code>sha256</code>, <code>hmac_sha256</code>, <code>rs256_sign/verify</code>, base64url, UUID v4, timing-safe <code>constant_compare</code> — no external deps. Passwords: <code>auth::hash</code> (PBKDF2). JWT builds on this.</p></div>
       <div class="rcard"><span class="badge">Security</span><h4>Rate limiter — token bucket</h4><p>Two layers: per-IP burst + global cap. <code>LOOK_RATE_LIMIT_*</code> — your code doesn't change, it's at the runtime level.</p></div>
-      <div class="rcard"><span class="badge">Security</span><h4>DKIM + SMTP hardening</h4><p>Outbound email is signed RSA-SHA256 automatically. Port 25 relay is off — authenticated SMTP only (587/465).</p></div>
+      <div class="rcard"><span class="badge">Security</span><h4>SMTP hardening</h4><p>Receive-only: no relaying, recipients outside your domains are refused. Size, recipient and per-IP limits.</p></div>
       <div class="rcard"><span class="badge">Mail server</span><h4>Embedded SMTP + IMAP</h4><p>Built-in MTA (25/587) + IMAP4rev1 (143/993). SMTP → Maildir, IMAP → Thunderbird/Roundcube. No Dovecot/Postfix needed.</p></div>
       <div class="rcard"><span class="badge">Error handling</span><h4>error:: — typed errors</h4><p>Throw with <code>throw</code>; <code>error::new($type,$msg)</code> for structured errors. <code>try/catch</code> + <code>error::is / code / message</code>.</p></div>
       <div class="rcard"><span class="badge">Module</span><h4>http:: — outbound HTTP client</h4><p>GET/POST/PUT/PATCH/DELETE. JSON body, custom headers, timeout, TLS included. Fan-out API calls with <code>parallel()</code>.</p></div>
@@ -276,7 +276,7 @@
         <div class="emoji">✉️</div>
         <div>
           <h3>Building a mail system</h3>
-          <p>Built-in <b>SMTP + IMAP server</b> — no Postfix/Dovecot. Build a secure mail system, e-commerce notifications or a blog entirely in LOOK. <a href="#mail" style="color:var(--red);font-weight:600">How? ↓</a></p>
+          <p>Built-in <b>SMTP + IMAP server</b> — no Postfix/Dovecot. Receive and read your domain's mail, send e-commerce notifications with <code>mail::</code>. <a href="#mail" style="color:var(--red);font-weight:600">How? ↓</a></p>
         </div>
       </div>
     </div>
@@ -556,7 +556,7 @@
   <div class="wrap">
     <span class="kicker">Spotlight</span>
     <h2>Embedded Mail Server — <span class="r">SMTP + IMAP</span></h2>
-    <p class="lead">Most scripting languages <em>send</em> mail; LOOK <b>serves</b> it. A built-in <b>SMTP</b> (RFC 5321) and <b>IMAP4rev1</b> (RFC 3501 + IDLE) server — no Postfix/Dovecot. You can build a secure mail system end to end entirely in LOOK.</p>
+    <p class="lead">Most scripting languages <em>send</em> mail; LOOK <b>serves</b> it. A built-in <b>SMTP</b> (RFC 5321) and <b>IMAP4rev1</b> (RFC 3501 + IDLE) server — no Postfix/Dovecot. It receives and serves your domain's mail; sending goes through <code>mail::</code> and a provider.</p>
     <div class="mail-diagram">
 <span style="color:#546e7a"># Receives SMTP → Maildir → serves IMAP (one command)</span>
 SMTP :25/:587  ─deliver─▶  &lt;LOOK_MAIL_DIR&gt;/&lt;user&gt;/inbox  ◀─reads─  IMAP :143/:993
@@ -592,7 +592,7 @@ SMTP :25/:587  ─deliver─▶  &lt;LOOK_MAIL_DIR&gt;/&lt;user&gt;/inbox  ◀�
       <div class="modchip"><div class="m">auth::</div><div class="d">hash, verify — PBKDF2 passwords</div></div>
       <div class="modchip"><div class="m">session::</div><div class="d">start, get, set, destroy</div></div>
       <div class="modchip"><div class="m">http::</div><div class="d">get, post, stream — external APIs</div></div>
-      <div class="modchip"><div class="m">mail::</div><div class="d">send — embedded SMTP</div></div>
+      <div class="modchip"><div class="m">mail::</div><div class="d">send — provider API or SMTP relay</div></div>
       <div class="modchip"><div class="m">ws::</div><div class="d">WebSocket connections</div></div>
       <div class="modchip"><div class="m">sse::</div><div class="d">Server-Sent Events</div></div>
       <div class="modchip"><div class="m">cache::</div><div class="d">in-memory cache</div></div>

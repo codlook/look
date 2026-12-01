@@ -606,7 +606,8 @@ vetted MTA such as Postfix) before exposing SMTP/IMAP to the public internet.
 - **Rate limiting:** two-layer token bucket — global (botnet) + per-IP —
   `LOOK_RATE_LIMIT_RPM` / `_GLOBAL_RPM` / `_BURST`, with `LOOK_TRUSTED_PROXY` for
   real-IP detection behind a reverse proxy.
-- **SMTP relay protection:** outbound port 25 blocked; only authenticated 587/465.
+- **No SMTP relaying:** the built-in SMTP server only receives; recipients outside the local
+  domains are refused.
 - **Memory:** verified leak-free over 1.75M+ requests (RSS steady).
 
 ### Verification

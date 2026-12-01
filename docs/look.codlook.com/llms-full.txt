@@ -4048,28 +4048,15 @@ jobs::run(5000)
  Instead of making the user wait, respond to the request immediately and send the mail in the background.
  The `jobs::` retry mechanism automatically retries transient API errors.
 
-### DKIM — Outbound Signing
+### Sending and Receiving Are Separate
 
- Since v1.x, `mail::` signs outgoing e-mail with DKIM (RSA-SHA256). The receiving server verifies the signature via DNS — the spam score drops and deliverability improves.
+`mail::` **sends** through a provider (an HTTP API or your SMTP relay); DKIM signing for your domain is the provider's job. The embedded SMTP server only **receives**: it does not send mail.
 
-```lk
-# systemd service or .env — DKIM configuration
-LOOK_SMTP_DKIM_DOMAIN=myapp.com
-LOOK_SMTP_DKIM_SELECTOR=mail       # DNS record: mail._domainkey.myapp.com
-LOOK_SMTP_DKIM_KEY_FILE=/etc/dkim/myapp.com.private
-```
-
-| Env Var | Description |
-| --- | --- |
-| `LOOK_SMTP_DKIM_DOMAIN` | The signed domain (must be the same domain as MAIL_FROM) |
-| `LOOK_SMTP_DKIM_SELECTOR` | DNS selector — `._domainkey.` TXT record |
-| `LOOK_SMTP_DKIM_KEY_FILE` | RSA private key file path (PEM format) |
-
-> If all three env vars are set, DKIM is automatically active — the `mail::send()` call doesn't change.
+> **`From` is not verified.** Neither the `From:` header nor the envelope sender of a received message is checked, and a logged-in user may put any address there. Do not use them for authorization decisions.
 
 ### SMTP Server Limit Settings
 
-DoS-protection parameters for the embedded SMTP server (`--mode smtp`). All values have sensible defaults; no need to change them unless required.
+DoS-protection parameters for the embedded SMTP server (runs inside `--mode http`). All values have sensible defaults; no need to change them unless required.
 
 | Env Var | Default | Description |
 | --- | --- | --- |
@@ -4168,22 +4155,16 @@ LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb
 
 > The `mail_users.password` column must store a hash produced by `auth::hash()` — a plaintext password must never be written. The LOOK SMTP server verifies automatically.
 
-### SMTP Relay Protection
+### No Relaying
 
- Since v1.x, the LOOK runtime blocks outbound SMTP connections over port 25. This prevents LOOK applications from being abused as an open relay.
-
-| Port | Status | Description |
-| --- | --- | --- |
-| 25 | ❌ Blocked | Outbound SMTP relay — no connection can be made from within LOOK |
-| 587 | ✅ Allowed | STARTTLS + authentication — `mail::` provider APIs use this port |
-| 465 | ✅ Allowed | SMTPS (SSL) — authentication required |
+The embedded SMTP server accepts recipients only in `LOOK_SMTP_LOCAL_DOMAINS`. Any other recipient is refused with `550` at `RCPT TO` — for a logged-in user too, because nothing would send the message.
 
 ## Embedded Mail Server — SMTP + IMAP
 
 LOOK includes a self-contained, embedded **SMTP** (MTA, RFC 5321) and
  **IMAP4rev1** (RFC 3501 + RFC 2177 IDLE) server. No Postfix,
  Dovecot or Courier required. They come up with the same command, in the same process — you can write
- a **secure mail system end to end** with LOOK.
+ **receive and read mail** with LOOK (sending goes through `mail::` and a provider).
 
 The chain rests on a single idea: **SMTP receives → writes to Maildir → IMAP serves.**
 
@@ -4196,14 +4177,14 @@ The chain rests on a single idea: **SMTP receives → writes to Maildir → IMAP
 # Client reads: LOGIN alice@myapp.com → sees the same INBOX (SEARCH, FETCH, IDLE)
 
  Both share the same `mail_users` table and the same PBKDF2 identity
- (`mail_user_auth`) — a single user record is valid for both outgoing (SMTP submission) and
- incoming (IMAP). The crypto is in one place, no code duplication.
+ (`mail_user_auth`) — a single user record is valid for both SMTP submission and
+ IMAP. The crypto is in one place, no code duplication.
 
 ### Three Servers in One Command
 
 # .env
 LOOK_SMTP_PORT=25 # MTA (server→server delivery)
-LOOK_SMTP_SUB_PORT=587 # Submission (authenticated outgoing)
+LOOK_SMTP_SUB_PORT=587 # Submission (AUTH required; local recipients only)
 LOOK_SMTP_LOCAL_DOMAINS=myapp.com
 LOOK_IMAP_PORT=143 # IMAP — upgraded via STARTTLS
 LOOK_IMAP_PORT_TLS=993 # IMAPS — implicit TLS (optional)
@@ -4242,7 +4223,7 @@ LOOK_MAIL_DIR=/var/mail/look
 
  - **Verification:** ASan+UBSan fuzz (malformed literal/seq-set/tokenizer/traversal) → **0 UB, 0 crashes**; end-to-end SMTP↔IMAP interop test passed.
 
-> Detailed reference: `docs/imap-server.md` (IMAP) and `docs/smtp-server.md` (SMTP + outbound DKIM signing). To create a mail user, standard `db::exec` + `auth::hash` is enough — there's no separate management module.
+> Detailed reference: `docs/imap-server.md` (IMAP) and `docs/smtp-server.md` (SMTP). To create a mail user, standard `db::exec` + `auth::hash` is enough — there's no separate management module.
 
 ## FastCGI Warm Start
 
@@ -4644,7 +4625,7 @@ look-fcgi reads these from the process environment — set them in your systemd 
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `LOOK_SMTP_CERT` / `LOOK_SMTP_KEY` | — | TLS certificate and its private key. They enable TLS on the IMAP server (STARTTLS on 143, and the implicit-TLS port) and STARTTLS on the SMTP server (25 and the submission port). With a certificate set, the submission port takes AUTH and MAIL only after STARTTLS; plain-text lines sent together with STARTTLS are discarded (RFC 3207). Without a certificate, SMTP accepts mail in plain text and offers AUTH to connections from this machine only. |
-| `LOOK_SMTP_AUTH_DISABLED` | *off* | When set, the SMTP server accepts mail without requiring AUTH. Use only on a trusted internal relay. |
+| `LOOK_SMTP_AUTH_DISABLED` | *off* | `true` refuses every AUTH attempt. |
 | `LOOK_MAIL_DOMAIN` | — | The domain the mail server considers local (accepts delivery for). |
 | `LOOK_MAIL_PASS` | — | Password for the built-in mail user. |
 
@@ -4928,9 +4909,8 @@ LOOK v1.0.0 — all completed features.
 | `mail::` module (v1.0.0) | ✅ | Mailgun / SendGrid / Postmark; `mail::send / send_html / provider`; env MAIL_PROVIDER+MAIL_API_KEY+MAIL_FROM |
 | `jobs::recover()` — crash recovery (v1.0.0) | ✅ | processing → pending, log::warn; recovers stuck jobs when the app restarts; 3/3 tests PASS |
 | Windows IOCP — unlimited connections (v1.0.1) | ✅ | `IocpEventLoop` — AcceptEx + WSARecv + WSASend; replacing SelectEventLoop (max 64); c=500 0 errors |
-| DKIM outbound signing (v1.x) | ✅ | `dkim.cpp` — signs outgoing e-mail with RSA-SHA256; integrated into the `mail::` module |
 | File sandbox security fix (v1.x) | ✅ | `assert_in_file_root()` dangling-iterator fixed — `std::mismatch` iterators were used outside the root_path scope; path traversal (../) blocked |
-| SMTP relay protection (v1.x) | ✅ | Port 25 outbound SMTP blocked — only authenticated SMTP (587/465) allowed |
+| SMTP server: no relaying | ✅ | Receives mail for local domains only; every other recipient gets `550` |
 | Embedded IMAP server — IMAP4rev1 (v1.0.0) | ✅ | RFC 3501 + RFC 2177 IDLE. SELECT/FETCH/STORE/EXPUNGE/APPEND/SEARCH/IDLE; STARTTLS + IMAPS(993). Same Maildir + `mail_users` pbkdf2 as SMTP. Security: literal OOM cap, LOGINDISABLED, 3-layer path traversal, sequence stability. ASan+UBSan fuzz 0 UB; end-to-end SMTP↔IMAP interop passed |
 | Short lambda — `fn` + arrow `=>` (v1.0.0) | ✅ | `fn` = alias of `function` (lexer); expression-bodied arrow `fn($x) => $x*2` auto-returns a single expression (parser). VM unchanged; `use` capture + higher-order work. 6/6 tests |
 | `app::` service registry (v1.0.0) | ✅ | An escape hatch from `use ($conn)` boilerplate. `app::set/get/has/db` — registers a shared service at setup, routes access without capture. ServiceRegistry (shared_ptr+mutex) shared by dispatch copies; concurrency/capture semantics unchanged. VM setup+dispatch wired; regression 7/7 |

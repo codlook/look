@@ -13,6 +13,8 @@
 #     The parsing was lax in the WRONG direction.
 #  2) Relay protection: delivery to the outside without authentication must be rejected.
 #  3) Are resource limits both ADVERTISED AND ENFORCED (SIZE, RCPT count).
+#  4) The recipient name becomes a directory name: nothing may be created outside LOOK_MAIL_DIR.
+#  5) Leftover LOOK_SMTP_DKIM_* settings (signing was removed) are reported at start.
 #
 # Usage: bash smtp_test.sh <lk-fcgi_path> [port]
 set -u
@@ -30,6 +32,7 @@ command -v python3 >/dev/null 2>&1 || { echo "  (skipped: python3 required)"; ex
 echo 'route("GET","/",function(){ return response::text("ok") })' > "$TMP/app.lk"
 mkdir -p "$TMP/maildir"
 LOOK_SMTP_PORT=$PORT LOOK_MAIL_DIR="$TMP/maildir" LOOK_SMTP_LOCAL_DOMAINS=localhost \
+  LOOK_SMTP_DKIM_KEY_FILE="$TMP/none.pem" \
   "$FCGI" --mode http --port $HTTP_PORT "$TMP/app.lk" >"$TMP/srv.log" 2>&1 &
 SRV=$!
 for i in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$HTTP_PORT/" 2>/dev/null && break; sleep 0.5; done
@@ -112,6 +115,39 @@ case "$rp" in
   "")               echo "  FAIL message was not delivered (Return-Path not found)"; fail=1 ;;
   *)                echo "  FAIL unexpected Return-Path: $rp"; fail=1 ;;
 esac
+
+# Hostile recipient names: LOOK_MAIL_DIR is $TMP/maildir, so a name that climbs out lands in $TMP
+cat > "$TMP/hostile.py" <<'PYEOF'
+import socket, sys
+PORT = int(sys.argv[1])
+names = [b"../esc1", b"..", b"a/../../esc2", b"x/esc3", b"\\esc4", b"/tmp/esc5", b"a\x00esc6", b"y" * 3000]
+for n in names:
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=10); f = s.makefile("rb")
+    def cmd(c):
+        s.sendall(c + b"\r\n"); return f.readline()
+    f.readline(); s.sendall(b"EHLO t\r\n")
+    while f.readline()[3:4] == b"-": pass
+    cmd(b"MAIL FROM:<>")
+    if cmd(b"RCPT TO:<" + n + b"@localhost>").startswith(b"250") and cmd(b"DATA").startswith(b"354"):
+        cmd(b"Subject: HOSTILE\r\n\r\nx\r\n.")
+    s.close()
+print("sent")
+PYEOF
+ls -A "$TMP" | sort > "$TMP.before"
+hout=$(timeout 60 python3 "$TMP/hostile.py" $PORT 2>&1 | tail -1)
+sleep 1
+new=$(ls -A "$TMP" | sort | comm -13 "$TMP.before" - | grep -v '^hostile.py$'); rm -f "$TMP.before"
+if [ "$hout" = "sent" ] && [ -z "$new" ] && [ ! -e /tmp/esc5@localhost ] && kill -0 "$SRV" 2>/dev/null; then
+  echo "  PASS hostile recipient names: nothing is created outside the mail dir"
+else
+  echo "  FAIL hostile recipient names: [$hout] created outside the mail dir: [$new] $(ls -d /tmp/esc5* 2>/dev/null)"; fail=1
+fi
+
+if grep -q "LOOK_SMTP_DKIM_KEY_FILE set but ignored: DKIM signing was removed" "$TMP/srv.log"; then
+  echo "  PASS a leftover DKIM setting is reported at start"
+else
+  echo "  FAIL no warning for a leftover LOOK_SMTP_DKIM_KEY_FILE"; fail=1
+fi
 
 # ── EVENT LOOP: fd lifecycle + per-IP limit ────────────────────────────────
 # event_loop.cpp (658 lines) underlies all the servers and had no guard.

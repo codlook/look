@@ -77,7 +77,7 @@ docker rm look-tmp
 | `event_loop.cpp` | Event loop (epoll/IOCP) |
 | `fiber_posix.cpp`, `fiber_win.cpp` | Stackful fibers (ucontext / Win32 Fiber API) |
 | `mem_budget.cpp` | Memory budget (`LOOK_MEMORY_LIMIT`) |
-| `smtp_server.cpp` | Embedded SMTP — event loop, DKIM, SPF, DB auth (PBKDF2), per-user Maildir delivery + shared `mail_user_auth` |
+| `smtp_server.cpp` | Embedded SMTP (receive-only) — event loop, STARTTLS, DB auth (PBKDF2), per-user Maildir delivery + shared `mail_user_auth` |
 | `imap_server.cpp` | Embedded IMAP4rev1 (RFC 3501/2177) — SELECT/FETCH/STORE/EXPUNGE/APPEND/SEARCH/IDLE, STARTTLS+IMAPS, thread-per-conn |
 | `installer.cpp` | `lk install` / `lk module` — package and module installation from GitHub, `look.lock` |
 | `test_runner.cpp` | `lk test` |

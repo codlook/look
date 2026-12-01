@@ -1,5 +1,5 @@
 // crypto_sha256.h -- pure SHA-256 / HMAC-SHA256 / PBKDF2-HMAC-SHA256 (seam opened).
-// This trio feeds the JWT (HS256), DKIM, session signature and auth::hash paths. Pure and self-contained
+// This trio feeds the JWT (HS256), session signature and auth::hash paths. Pure and self-contained
 // (std only) -> testable with RFC known-answer tests (NIST SHA-256 · RFC 4231 HMAC · RFC 7914 PBKDF2).
 // extra_stdlib.cpp forwards these with using-aliases; single definition -> no drift.
 // MERGED (2026-08-12): the SCRAM code in postgres_client.cpp used to carry a PARALLEL pbkdf2/sha256

@@ -85,7 +85,7 @@ static std::vector<uint8_t> b64_decode(const std::string& s) {
 }
 
 // ── SHA-256 / HMAC / PBKDF2 → look/crypto_sha256.h (pure, RFC-KAT testable) ─────
-// This trio feeds JWT/DKIM/session/auth; the definition is in one place (no drift).
+// This trio feeds JWT/session/auth; the definition is in one place (no drift).
 using look::sha256;
 using look::hmac_sha256;
 using look::pbkdf2_sha256;

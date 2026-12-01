@@ -1,7 +1,6 @@
 #include "look/smtp_server.h"
 #include "look/event_loop.h"
 #include "look/logger.h"
-#include "look/dkim.h"
 #include "look/smtp_parse.h"   // smtp_extract_addr + smtp_verb (exposes the seam — pure, fuzzed)
 #include "look/mysql_client.h"
 #include "look/host_port.h" // host[:port] + port parsing (Go net/url model)
@@ -87,29 +86,6 @@ static int smtp_max_errors() {
         return 5;
     }();
     return v;
-}
-static std::string smtp_dkim_domain() {
-    static std::string v = []() -> std::string {
-        const char* e = std::getenv("LOOK_SMTP_DKIM_DOMAIN");
-        return (e && *e) ? e : "";
-    }();
-    return v;
-}
-static std::string smtp_dkim_selector() {
-    static std::string v = []() -> std::string {
-        const char* e = std::getenv("LOOK_SMTP_DKIM_SELECTOR");
-        return (e && *e) ? e : "mail";
-    }();
-    return v;
-}
-static std::string smtp_dkim_key() {
-    // LOOK_SMTP_DKIM_KEY_FILE: path to RSA private key PEM file
-    // Read each time — key file may be mounted after server starts
-    const char* e = std::getenv("LOOK_SMTP_DKIM_KEY_FILE");
-    if (!e || !*e) return "";
-    std::ifstream f(e);
-    if (!f) return "";
-    return {std::istreambuf_iterator<char>(f), {}};
 }
 static std::string smtp_banner() {
     static std::string v = []() -> std::string {
@@ -403,7 +379,7 @@ bool mail_user_auth(const std::string& user, const std::string& pass,
     return true;
 }
 
-// ── Local domain check for open relay prevention ─────────────────────────────
+// ── Local domain check: only mail for these domains is accepted ──────────────
 // RFC 5321 §2.4: domain names are case-INSENSITIVE; a trailing dot on an FQDN
 // (example.com.) is valid. A strict case-sensitive, untrimmed match wrongly rejected
 // legitimate inbound mail (user@EXAMPLE.COM / user@example.com.) and
@@ -593,40 +569,6 @@ private:
                 item = std::move(queue.front());
                 queue.pop();
             }
-            // DKIM sign outbound: authenticated submission (:587) with key configured.
-            // tls_active is checked only when ssl_ctx exists; without a cert,
-            // auth still works so we still sign.
-            if ((item.msg.tls || item.msg.authenticated)
-                    && !smtp_dkim_domain().empty() && !smtp_dkim_key().empty()
-                    && !item.msg.data.empty()) {
-                try {
-                    // Parse headers from msg.data (split at first blank line)
-                    size_t hdr_end = item.msg.data.find("\r\n\r\n");
-                    std::string hdr_block = (hdr_end != std::string::npos)
-                        ? item.msg.data.substr(0, hdr_end) : item.msg.data;
-                    std::vector<DkimHeader> hdrs;
-                    std::istringstream hss(hdr_block);
-                    std::string hline;
-                    while (std::getline(hss, hline)) {
-                        if (!hline.empty() && hline.back() == '\r') hline.pop_back();
-                        auto colon = hline.find(':');
-                        if (colon == std::string::npos) continue;
-                        std::string hname = hline.substr(0, colon);
-                        std::string hval  = hline.substr(colon + 1);
-                        hval.erase(0, hval.find_first_not_of(" \t"));
-                        hdrs.push_back({hname, hval});
-                    }
-                    std::string body = (hdr_end != std::string::npos)
-                        ? item.msg.data.substr(hdr_end + 4) : "";
-                    std::string sig = dkim_sign(hdrs, body, smtp_dkim_domain(),
-                                                smtp_dkim_selector(), smtp_dkim_key());
-                    item.msg.data = sig + "\r\n" + item.msg.data;
-                } catch (const std::exception& ex) {
-                    Logger::instance().log(LogLevel::LOG_WARN, "smtp",
-                        std::string("DKIM sign failed: ") + ex.what());
-                }
-            }
-
             bool ok = false;
             try { ok = item.handler(item.msg); }
             catch (const std::exception& e) {
@@ -1150,7 +1092,7 @@ struct SmtpServer::Impl {
         });
     }
 
-    // Validate recipient: open relay prevention + rcpt limit
+    // Validate recipient: local domain only + rcpt limit
     bool validate_rcpt(int fd, std::shared_ptr<SmtpSession> sess,
                        const std::string& addr) {
         if (addr.empty()) {
@@ -1161,16 +1103,15 @@ struct SmtpServer::Impl {
             error_reply(fd, sess, "452 4.5.3 Too many recipients\r\n");
             return false;
         }
-        // Authenticated submission may relay outbound freely.
-        // Unauthenticated :25 MTA connections may only deliver to local domains.
-        if (!sess->auth_ok) {
-            size_t at = addr.rfind('@');
-            std::string domain = (at != std::string::npos) ? addr.substr(at + 1) : "";
-            if (!is_local_domain(domain)) {
-                error_reply(fd, sess, "550 5.7.1 Relay access denied — "
-                    "set LOOK_SMTP_LOCAL_DOMAINS\r\n");
-                return false;
-            }
+        // This server only receives: it has no outgoing delivery, so it takes mail for its own domains only -
+        // from everyone, logged in or not. Accepting an outside address would answer "250" for a message that
+        // is written to disk and never sent. Outgoing mail goes through mail:: with a provider.
+        size_t at = addr.rfind('@');
+        std::string domain = (at != std::string::npos) ? addr.substr(at + 1) : "";
+        if (!is_local_domain(domain)) {
+            error_reply(fd, sess, "550 5.7.1 Relay access denied: this server only receives mail for "
+                "LOOK_SMTP_LOCAL_DOMAINS, it does not send\r\n");
+            return false;
         }
         return true;
     }
@@ -1270,6 +1211,20 @@ struct SmtpServer::Impl {
     }
 };
 
+// DKIM signing was removed together with the idea that this server sends mail: it only receives. A setup that
+// still has the old settings is told, not silently ignored.
+static void smtp_warn_removed_dkim_settings() {
+    std::string found;
+    for (const char* name : {"LOOK_SMTP_DKIM_DOMAIN", "LOOK_SMTP_DKIM_SELECTOR", "LOOK_SMTP_DKIM_KEY_FILE"}) {
+        const char* e = std::getenv(name);
+        if (e && *e) found += (found.empty() ? "" : ", ") + std::string(name);
+    }
+    if (!found.empty())
+        Logger::instance().log(LogLevel::LOG_WARN, "smtp",
+            found + " set but ignored: DKIM signing was removed. The built-in SMTP server only receives mail; "
+            "send through mail:: with a provider, which signs for your domain.");
+}
+
 // ── SmtpServer public API ─────────────────────────────────────────────────────
 
 SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
@@ -1279,6 +1234,7 @@ SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
     impl_->loop    = EventLoop::create();
     impl_->handler = std::move(handler);
     impl_->ssl_ctx = make_smtp_ssl_ctx(); // null if LOOK_SMTP_CERT/KEY not set
+    smtp_warn_removed_dkim_settings();
     if (port_sub > 0 && !impl_->ssl_ctx) {
         Logger::instance().log(LogLevel::LOG_WARN, "smtp",
             "The submission port has no encryption: AUTH is offered and accepted only for connections "

@@ -176,7 +176,7 @@ Three things worth knowing:
 | Databases — MySQL/MariaDB, PostgreSQL (wire protocol), SQLite | ✅ |
 | Sessions (file or Redis/RESP2), cookies, JWT, validation, templates | ✅ |
 | Concurrency — `parallel()` + channels; FastCGI multi-worker | ✅ |
-| Embedded SMTP server (25/587, PIPELINING, DKIM sign **and** verify, SPF check; no STARTTLS — put a TLS relay in front) | ✅ |
+| Embedded SMTP server, **receive-only** (25/587, PIPELINING, STARTTLS; no relaying) | ✅ |
 | Embedded IMAP server — **Milestone 1**: read-only INBOX (see note below) | 🟡 |
 | `crypto::` — SHA-256, HMAC, base64url, UUID, secure random | ✅ |
 | Rate limiting (token bucket, per-IP + global), file sandbox | ✅ |
@@ -241,11 +241,12 @@ compiling to native machine code is not a goal.
   `request::get("page", 1)`, like `env(key, default)`.
 - **Mail servers are opt-in and unequal in maturity.** Neither listens unless you
   set `LOOK_SMTP_PORT` / `LOOK_IMAP_PORT`.
-  **SMTP is production-shaped**: relay is denied to unauthenticated senders, `SIZE`
-  and recipient caps are *enforced* (not just advertised) and outgoing mail is signed
-  with DKIM — but incoming mail is not checked (no SPF or DKIM verification, no
-  greylisting or spam scoring), so put it behind a filter if you accept mail from the
-  open internet.
+  **SMTP only receives**: it takes mail for your own domains and refuses every other
+  recipient (send with `mail::` and a provider). `SIZE` and recipient caps are
+  *enforced* (not just advertised). Incoming mail is not checked (no SPF or DKIM
+  verification, no greylisting or spam scoring) and `From` is not verified — do not
+  use it for authorization decisions, and put the server behind a filter if you accept
+  mail from the open internet.
   **IMAP is Milestone 1**: it serves a read-only INBOX (SELECT/FETCH/SEARCH/STORE/
   EXPUNGE/APPEND/IDLE) and is meant as a webmail backend. It has **no persistent
   UIDs**, so `UID`, `CREATE`, `DELETE` and `RENAME` are answered with an explicit

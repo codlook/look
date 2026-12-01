@@ -785,6 +785,18 @@ lines sent in plain text together with STARTTLS are discarded (RFC 3207). Withou
 certificate nothing changes: mail is accepted in plain text and AUTH is offered to connections
 from this machine only.
 
+### The SMTP server only receives; DKIM signing is gone
+
+The embedded SMTP server has no outgoing delivery. In 1.0.x it still answered `250` when a
+logged-in client addressed another domain, wrote the message to `LOOK_MAIL_DIR` and never sent it.
+Now every recipient outside `LOOK_SMTP_LOCAL_DOMAINS` (or `LOOK_MAIL_DOMAIN`) is refused with
+`550` at `RCPT TO`, logged in or not. With neither set, every recipient is refused. Send outgoing
+mail with `mail::` and a provider.
+
+DKIM signing was removed with it: `LOOK_SMTP_DKIM_DOMAIN`, `LOOK_SMTP_DKIM_SELECTOR` and
+`LOOK_SMTP_DKIM_KEY_FILE` are ignored, and a warning is logged at start if one is still set.
+Your provider signs for your domain.
+
 ### `mail::send` with `SMTP_TLS=none` sends a login only to a loopback server — was any server
 
 In 1.0.x, `SMTP_TLS=none` with `SMTP_USER` set sent the user name and password in clear text to

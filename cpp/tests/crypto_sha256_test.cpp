@@ -1,5 +1,5 @@
 // SHA-256 / HMAC / PBKDF2 known-answer test — look/crypto_sha256.h (opens the seam).
-// This trio feeds JWT(HS256)/DKIM/session/auth. With RFC vectors "pin to the SPEC,
+// This trio feeds JWT(HS256)/session/auth. With RFC vectors "pin to the SPEC,
 // not to its own output": NIST SHA-256 · RFC 4231 HMAC-SHA256 · RFC 7914 §11 PBKDF2-HMAC-SHA256.
 // POSITIVE-CONTROLLED (if the impl is off by one bit the vector does not match → RED). No new builtin.
 //   Build: g++ -std=c++17 -Iinclude tests/crypto_sha256_test.cpp -o /tmp/csha && /tmp/csha

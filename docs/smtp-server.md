@@ -1,8 +1,21 @@
 # LOOK — Embedded SMTP Server
 
-LOOK includes an embedded SMTP server. No external service (Postfix, Exim) is needed.  
+LOOK includes an embedded SMTP server that **receives** mail. No external service (Postfix, Exim) is
+needed to accept it.
 It is active only in `--mode http`, and only in Linux/POSIX builds (the embedded mail servers
 are not part of the Windows build).
+
+---
+
+## What it does and does not do
+
+- **Receive-only.** It takes mail for the domains in `LOOK_SMTP_LOCAL_DOMAINS` and writes it to
+  Maildir. It does **not** send: a recipient in any other domain is refused with `550` at
+  `RCPT TO`, for a logged-in user too. Send outgoing mail with `mail::` and a provider; DKIM
+  signing for your domain is the provider's job.
+- **`From` is not verified.** Neither the `From:` header nor the envelope sender (`MAIL FROM`) of a
+  received message is checked, and a logged-in user may put any address there. Do not use them for
+  authorization decisions.
 
 ---
 
@@ -16,9 +29,6 @@ LOOK_SMTP_SUB_PORT=587
 LOOK_SMTP_LOCAL_DOMAINS=myapp.com
 LOOK_SMTP_CERT=/etc/look/mail.crt
 LOOK_SMTP_KEY=/etc/look/mail.key
-LOOK_SMTP_DKIM_KEY_FILE=/etc/dkim/myapp.pem
-LOOK_SMTP_DKIM_SELECTOR=default
-LOOK_SMTP_DKIM_DOMAIN=myapp.com
 LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb
 LOOK_MAIL_DIR=/var/mail/look
 ```
@@ -36,11 +46,8 @@ lk-fcgi --mode http --port 7400 --workers 4
 |----------|---------|-------------|
 | `LOOK_SMTP_PORT` | — | MTA port (25). If empty, SMTP is disabled. An invalid value logs an error and SMTP does not start. |
 | `LOOK_SMTP_SUB_PORT` | 0 | Submission port (587) — AUTH is required before `MAIL FROM` |
-| `LOOK_SMTP_LOCAL_DOMAINS` | — | Comma-separated list of local domains (falls back to `LOOK_MAIL_DOMAIN`). Required for open relay prevention: with no domains configured, every unauthenticated recipient is refused. |
+| `LOOK_SMTP_LOCAL_DOMAINS` | — | Comma-separated list of local domains (falls back to `LOOK_MAIL_DOMAIN`). Only recipients in these domains are accepted, from everyone: with none configured, every recipient is refused. |
 | `LOOK_SMTP_CERT` / `LOOK_SMTP_KEY` | — | TLS certificate and private key (PEM). When set, `STARTTLS` is offered; on the submission port AUTH and MAIL need TLS first. Also shared by the IMAP server. |
-| `LOOK_SMTP_DKIM_KEY_FILE` | — | RSA private key (PEM). If not set, DKIM signing is skipped. |
-| `LOOK_SMTP_DKIM_SELECTOR` | `mail` | DNS TXT record selector (`<selector>._domainkey.myapp.com`) |
-| `LOOK_SMTP_DKIM_DOMAIN` | — | DKIM `d=` field (usually the main domain). If not set, DKIM signing is skipped. |
 | `LOOK_SMTP_USER_DB` | — | `mysql://...` DSN. AUTH is checked against the `mail_users` table. |
 | `LOOK_SMTP_AUTH_TOKEN` | — | Simple single-token auth (for testing/development): the AUTH password must equal the token. Fallback when no DB is configured. |
 | `LOOK_SMTP_AUTH_DISABLED` | — | `true` refuses every AUTH attempt. |
@@ -85,25 +92,6 @@ route("POST", "/admin/mail-user-add", function() {
 
 ---
 
-## Creating a DKIM Key
-
-```bash
-# Generate the key
-openssl genrsa -out /etc/dkim/myapp.pem 2048
-chmod 600 /etc/dkim/myapp.pem
-
-# Get the public key for the DNS TXT record
-openssl rsa -in /etc/dkim/myapp.pem -pubout -outform DER 2>/dev/null | base64 | tr -d '\n'
-```
-
-Add to DNS (`default._domainkey.myapp.com`, matching `LOOK_SMTP_DKIM_SELECTOR=default`):
-
-```
-v=DKIM1; k=rsa; p=<public_key_base64>
-```
-
----
-
 ## TLS (STARTTLS)
 
 - With `LOOK_SMTP_CERT` / `LOOK_SMTP_KEY` set, `STARTTLS` is advertised in the EHLO reply.
@@ -120,8 +108,7 @@ v=DKIM1; k=rsa; p=<public_key_base64>
 
 | Feature | Detail |
 |---------|--------|
-| Open relay prevention | Unauthenticated relay outside `LOOK_SMTP_LOCAL_DOMAINS` → `550 5.7.1 Relay access denied — set LOOK_SMTP_LOCAL_DOMAINS` |
-| DKIM signing | If AUTH succeeded or the session is TLS, and both `LOOK_SMTP_DKIM_KEY_FILE` and `LOOK_SMTP_DKIM_DOMAIN` are set → `DKIM-Signature: v=1; a=rsa-sha256` is added |
+| No relaying | Any recipient outside `LOOK_SMTP_LOCAL_DOMAINS`, logged in or not → `550 5.7.1 Relay access denied: this server only receives mail for LOOK_SMTP_LOCAL_DOMAINS, it does not send` |
 | No sender checks | Incoming messages are not checked with SPF or DKIM (and no DNS query is made for them); put a filtering relay in front if you accept mail from the open internet |
 | PBKDF2-HMAC-SHA256 | AUTH passwords in `pbkdf2$sha256$100000$...` format — compatible with `auth::hash()` |
 | Per-IP connection limit | More than `LOOK_SMTP_MAX_CONNS_IP` connections from one IP → `421 4.3.2 Too many connections from your IP` |
@@ -164,13 +151,10 @@ Details: [imap-server.md](imap-server.md).
 
 ```bash
 docker run -p 7400:7400 -p 25:2525 -p 587:5870 \
-  -v /etc/dkim:/opt/dkim:ro \
   -v /var/mail/look:/var/mail/look \
   -e LOOK_SMTP_PORT=2525 \
   -e LOOK_SMTP_SUB_PORT=5870 \
   -e LOOK_SMTP_LOCAL_DOMAINS=myapp.com \
-  -e LOOK_SMTP_DKIM_KEY_FILE=/opt/dkim/myapp.pem \
-  -e LOOK_SMTP_DKIM_DOMAIN=myapp.com \
   -e LOOK_SMTP_USER_DB=mysql://user:pass@host.docker.internal/mydb \
   -e LOOK_MAIL_DIR=/var/mail/look \
   look-prod
@@ -196,7 +180,7 @@ B64=$(printf '\0user@domain.com\0mypassword' | base64 | tr -d '\n')
 echo "AUTH PLAIN $B64"
 
 # Relay prevention test
-# RCPT TO an external domain → expect 550
+# RCPT TO an external domain → expect 550, also after AUTH
 ```
 
 With a certificate configured, test the submission port over TLS instead:
@@ -209,8 +193,8 @@ With a certificate configured, test the submission port over TLS instead:
 | | `mail::` | Embedded SMTP |
 |--|----------|---------------|
 | Method | External API (Mailgun, SendGrid, Postmark) or an SMTP relay (`MAIL_PROVIDER=smtp`) | Your own server |
-| Setup | Just an API key (or relay credentials) | Requires DNS MX, DKIM and PTR records |
-| Usage | `mail::send(to, subject, body)` | Incoming mail delivery + outgoing AUTH |
-| Best for | Transactional e-mail | Those who want to run a mail server |
+| Setup | Just an API key (or relay credentials) | A DNS MX record |
+| Usage | `mail::send(to, subject, body)` | Receives mail into Maildir |
+| Best for | Everything you send | Mail addressed to your own domains |
 
 The two can be used together: `mail::` for outgoing mail, the embedded SMTP server for incoming.
