@@ -51,13 +51,16 @@ route("GET", "/ping", fn() => response::json(["ok" => true]))
 # Path params + auth
 route("POST", "/login", function() {
     $body  = request::json()
-    $token = jwt_sign(["id" => $body.id], env("JWT_SECRET"))
+    $secret = env("JWT_SECRET")
+    if ($secret == "") { throw "JWT_SECRET is not set" }   # never sign with an empty key
+    $token = jwt_sign(["id" => $body.id], $secret)
     response::json(["token" => $token])
 })
 
 # Route group — shared prefix + middleware, written once (nestable)
 $auth = function() {
-    if (request::header("X-Api-Key") != env("API_KEY")) {
+    $key = env("API_KEY")                      # "" when unset: refuse, do not compare
+    if ($key == "" || request::header("X-Api-Key") != $key) {
         response::json(["error" => "forbidden"], 403); stop()
     }
 }
