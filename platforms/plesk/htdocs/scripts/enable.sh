@@ -334,6 +334,12 @@ WantedBy=multi-user.target
 SYSTEMD
 
 /bin/systemctl daemon-reload
+# An install or upgrade (sbin/look-setup) of a site that was stopped in the panel: the unit above is rewritten for
+# the new release, but nothing is started and the web server rules stay as Stop left them. Start writes them.
+if [ "${LOOK_KEEP_STOPPED:-}" = 1 ]; then
+    echo "OK:${SVC_NAME}:stopped (it was stopped in the panel: updated to LOOK $(rel_name "$BIN_DIR"), not started)"
+    exit 0
+fi
 /bin/systemctl enable "$SVC_NAME" 2>/dev/null || true
 /bin/systemctl restart "$SVC_NAME"
 

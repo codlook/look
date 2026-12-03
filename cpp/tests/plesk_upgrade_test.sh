@@ -139,7 +139,7 @@ check "with the site's settings"                             'grep -q "\"domain\
 check "the site is moved to the new LOOK"                    'grep -q "releases/1.0.99-abcdef0/lk-fcgi" "$SYS/look-app-site-com.service"'
 check "its env file and memory limit are kept"               'grep -q "look-env $A/.look.env " "$SYS/look-app-site-com.service" && grep -qx "MemoryMax=512M" "$SYS/look-app-site-com.service"'
 check "a stopped site is registered but not started"         'grep -q stopped.site.com "$REC" && ! grep -Eq "(restart|start|enable) look-stopped-site-com" "$LOG"'
-check "and its status says it was not moved"                 'grep -q "\"held\": true" /opt/look/conf/status/look-stopped-site-com.json'
+check "and is updated to the new LOOK"                       'grep -q "releases/1.0.99-abcdef0/lk-fcgi" "$SYS/look-stopped-site-com.service" && grep -q "\"held\": false" /opt/look/conf/status/look-stopped-site-com.json'
 check "a unit that cannot be recognised is not registered"   '! grep -q gone.site.com "$REC"'
 check "it is left alone and named in the output"             '[[ "$out" == *"look-gone-site-com (gone.site.com) is NOT managed"* ]] && ! grep -q "stop look-gone" "$LOG" && [ ! -e /var/www/vhosts/site.com/gone.site.com/index.lk ]'
 check "and listed for the panel"                             'grep -q "^look-gone-site-com|gone.site.com|1.0.1-1111111|" /opt/look/conf/unmanaged'
@@ -151,6 +151,35 @@ echo "== with a record, units are not read =="
 out="$(hook app.site.com "$A/index.lk" 3 http 9150 "" "")"; rc=$?
 check "the record is left as it is" '[ "$(cat "$REC")" = "$before" ]'
 check "a unit the panel does not list is named"  '[[ "$out" == *"look-stopped-site-com (stopped.site.com) is NOT managed"* ]]'
+
+echo "== an upgrade with a record leaves a stopped site stopped =="
+reset_sandbox
+S=/var/www/vhosts/site.com/stopped.site.com; R=/var/www/vhosts/site.com/oldroot.site.com
+mkdir -p "$A" "$S" "$R"
+for d in "$A" "$S" "$R"; do printf 'route("GET", "/", fn() => "a")\n' > "$d/index.lk"; done
+chown -R site.com_a1:psacln /var/www/vhosts/site.com
+new_unit stopped.site.com "$O/lk-fcgi --port 9151 --workers 2 --script $S/index.lk"
+old_unit app.site.com "$A" 9150
+old_unit oldroot.site.com "$R" 9153   # a root unit from an old extension, stopped
+CONF=/var/www/vhosts/system/stopped.site.com/conf; mkdir -p "$CONF"
+printf 'DENY-ONLY\n' > "$CONF/vhost.conf"; printf 'DENY-ONLY\n' > "$CONF/vhost_ssl.conf"
+# systemctl: stopped.site.com and oldroot.site.com were stopped in the panel (disabled)
+printf '#!/bin/bash\necho "systemctl $*" >> %s\n[ "$1" = is-enabled ] && [[ "$*" == *look-stopped-site-com* || "$*" == *look-oldroot-site-com* ]] && exit 1\nexit 0\n' "$LOG" > /usr/bin/systemctl
+: > "$LOG"
+out="$(hook app.site.com "$A/index.lk" 2 http 9150 "" "" stopped.site.com "$S/index.lk" 2 http 9151 "" "" oldroot.site.com "$R/index.lk" 2 http 9153 "" "")"; rc=$?
+echo "$out" | sed 's/^/       | /'
+check "exit 0 (exit $rc)"                                   '[ "$rc" = 0 ]'
+check "the running site is restarted"                        'grep -q "restart look-app-site-com" "$LOG"'
+check "the stopped site is not started or enabled"           '! grep -Eq "systemctl (restart|start|enable) look-stopped-site-com" "$LOG"'
+check "but its service is updated to the new LOOK"           'grep -q "releases/1.0.99-abcdef0/lk-fcgi" "$SYS/look-stopped-site-com.service"'
+check "its web server rules are left as Stop wrote them"     '[ "$(cat "$CONF/vhost.conf")$(cat "$CONF/vhost_ssl.conf")" = DENY-ONLYDENY-ONLY ]'
+check "the output says it was not started"                   '[[ "$out" == *"stopped.site.com: OK:look-stopped-site-com:stopped"* ]]'
+check "a stopped old root unit no longer runs as root"       'grep -qx "User=site.com_a1" "$SYS/look-oldroot-site-com.service" && ! grep -Eq "systemctl (restart|start|enable) look-oldroot-site-com" "$LOG"'
+# Start in the panel = enable.sh, without the keep-stopped marker
+: > "$LOG"; bash "$MOD/scripts/enable.sh" stopped.site.com "$S/index.lk" 2 http 9151 "" auto >/dev/null 2>&1; sleep 1
+check "Start starts the service"                             'grep -q "restart look-stopped-site-com" "$LOG"'
+check "and puts the proxy rule back"                         'grep -q "ProxyPass / http://127.0.0.1:9151/" "$CONF/vhost.conf" && grep -q "ProxyPass / http://127.0.0.1:9151/" "$CONF/vhost_ssl.conf"'
+check "the panel starts a site through that same script"     'grep -q "\$action === .start. || \$action === .restart." "$PL/htdocs/index.php" && ! grep -q "start)" "$PL/sbin/look-ctl"'
 
 echo "== failures are not silent =="
 reset_sandbox

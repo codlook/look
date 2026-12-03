@@ -692,9 +692,9 @@ document.addEventListener('DOMContentLoaded',()=>{const b=document.querySelector
 async function lkToggle(svc,domain){
   const el=document.getElementById('lkst-'+svc), active=el?.classList.contains('lk-st-active');
   if(el){el.className='lk-status lk-st-loading';el.querySelector('.lk-slabel').textContent='working…';}
-  const d=active?await lkApi({action:'stop',svc,domain}):await lkApi({action:'start',svc});
-  if(d.state||d.ok){lkSetStatus(svc,d.state||(active?'inactive':'active'));lkToast(active?'Stopped':'Started');}
-  else{lkToast(d.error||'Error',false);lkLoadStatus(svc);}
+  const d=active?await lkApi({action:'stop',svc,domain}):await lkApi({action:'start',domain});
+  if(active?(d.state||d.ok):d.ok){lkSetStatus(svc,d.state||(active?'inactive':'active'));lkToast(active?'Stopped':'Started');}
+  else{lkToast(d.error||d.out||'Error',false);lkLoadStatus(svc);}
 }
 async function lkRestart(domain,svc){
   const el=document.getElementById('lkst-'+svc);

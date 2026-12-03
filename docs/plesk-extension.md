@@ -169,10 +169,13 @@ only reads it.
 
 Removing the extension deletes the module var directory but leaves the site services running. When
 it is installed again with no site registered, the install recognises the sites from the units the
-extension wrote and writes the list again. A site that was stopped in the panel is listed but not
-started. A unit that cannot be recognised is left as it is and named in the install output and in
-the panel: it stays on its old LOOK and receives no fixes until the domain is added again. A site
-removed in the panel has no unit and does not come back.
+extension wrote and writes the list again. A unit that cannot be recognised is left as it is and
+named in the install output and in the panel: it stays on its old LOOK and receives no fixes until
+the domain is added again. A site removed in the panel has no unit and does not come back.
+
+A site stopped in the panel stays stopped through an install or upgrade: its service is updated to
+the new LOOK but not started, and the web server rules stay as Stop wrote them. **Start** does the
+same as **Restart**: it writes the service and the proxy rule again and starts it.
 
 ---
 
@@ -187,7 +190,6 @@ touch any other service or file.
 ```
 look-ctl enable  <domain> <script> <workers> <mode> <port> [<env-file> [<memory>]]
 look-ctl disable <svc> [<domain>] [remove]
-look-ctl start   <svc>
 look-ctl status  <svc>
 look-ctl logs    <svc> <lines>
 look-ctl monitor <svc>

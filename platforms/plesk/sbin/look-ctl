@@ -3,7 +3,6 @@
 # Usage: look-ctl <action> <arguments>
 #   enable  <domain> <script> <workers> <mode> <port> [<env-file> [<memory>]]
 #   disable <svc> [<domain>] [remove]
-#   start   <svc>
 #   status  <svc>
 #   logs    <svc> <lines>
 #   monitor <svc>
@@ -33,10 +32,6 @@ case "$action" in
         [ "$#" -lt 2 ] || [ -z "$2" ] || domain_ok "$2"
         [ "$#" -lt 3 ] || [ "$3" = remove ] || die "the third argument of disable can only be 'remove'"
         exec /bin/bash "$SCRIPTS/disable.sh" "$@" ;;
-    start)
-        [ "$#" -eq 1 ] || die "start takes 1 argument"
-        svc_ok "$1"
-        exec /bin/systemctl start "$1" ;;
     status)
         [ "$#" -eq 1 ] || die "status takes 1 argument"
         svc_ok "$1"

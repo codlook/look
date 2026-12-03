@@ -287,13 +287,6 @@ if ($action !== '') {
         }
         exit;
     }
-    if ($action === 'start') {
-        $svc = trim($_POST['svc'] ?? '');
-        if (!valid_svc($svc)) { echo json_encode(['ok'=>false,'error'=>'Invalid service']); exit; }
-        ctl(['start', $svc]);
-        $st = svc_status($svc);
-        echo json_encode(['ok' => $st['state']==='active', 'state'=>$st['state']]); exit;
-    }
     if ($action === 'stop') {
         $svc    = trim($_POST['svc']    ?? '');
         $domain = trim($_POST['domain'] ?? '');
@@ -302,7 +295,9 @@ if ($action !== '') {
         $st     = svc_status($svc);
         echo json_encode(['ok'=>true,'state'=>$st['state'],'out'=>$result['output']]); exit;
     }
-    if ($action === 'restart') {
+    // Start and Restart are the same operation (enable.sh): Stop replaced the web server rules, so starting
+    // the service alone would leave the site running but unreachable.
+    if ($action === 'start' || $action === 'restart') {
         $domain = trim($_POST['domain'] ?? '');
         $idx    = array_search($domain, array_column($domains, 'domain'));
         if ($idx === false) { echo json_encode(['ok'=>false,'error'=>'Domain not found']); exit; }

@@ -54,11 +54,12 @@ check "the scripts run no sudo command"                       '! grep -qE "^[^#]
 echo "== look-ctl checks what it is asked =="
 run_ctl() { [ -f "$CTL" ] && bash "$CTL" "$@" > /dev/null 2>&1; }
 check "status look-a: accepted"                       'run_ctl status look-a'
-check "start look-a: accepted"                        'run_ctl start look-a'
-check "start look-a sshd: refused (one service only)" '! run_ctl start look-a sshd'
-check "start sshd: refused (not a LOOK service)"      '! run_ctl start sshd'
-check "start look-../x: refused"                      '! run_ctl start look-../x'
-check "start LOOK-A: refused (lowercase only)"        '! run_ctl start LOOK-A'
+check "disable look-a: accepted"                      'run_ctl disable look-a'
+check "status look-a sshd: refused (one service only)" '! run_ctl status look-a sshd'
+check "disable sshd: refused (not a LOOK service)"    '! run_ctl disable sshd'
+check "disable look-../x: refused"                    '! run_ctl disable look-../x'
+check "disable LOOK-A: refused (lowercase only)"      '! run_ctl disable LOOK-A'
+check "start: no such action (Start goes through enable)" '! run_ctl start look-a'
 check "logs look-a abc: refused (count is a number)"  '! run_ctl logs look-a abc'
 check "disable look-a d.com wipe: refused"            '! run_ctl disable look-a d.com wipe'
 check "an unknown action is refused"                  '! run_ctl reboot'
