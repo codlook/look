@@ -524,10 +524,11 @@ struct SmtpSession {
     SSL*        ssl      = nullptr;
     bool        tls_active = false;
 
-    // close_session closed this session. Read and written only on the event-loop thread.
+    // close_session closed this session. Written only on the event-loop thread; the worker pools read it to
+    // skip work for a client that is gone (hence atomic).
     // The fd NUMBER is not an identity: the next accept gets a closed fd
     // with the same number; work returning from a worker checks this for "is the session still open".
-    bool        closed   = false;
+    std::atomic<bool> closed{false};
 
     ~SmtpSession() {
         if (ssl) { SSL_shutdown(ssl); SSL_free(ssl); ssl = nullptr; }
@@ -716,6 +717,7 @@ struct SmtpServer::Impl {
     std::unique_ptr<EventLoop> loop;
     SmtpWorkerPool             pool;      // delivery
     SmtpWorkerPool             lookups;   // recipient checks (database), apart from delivery
+    SmtpWorkerPool             auths;     // AUTH password checks, apart from both: anyone can ask for one
     SmtpHandler                handler;
     std::atomic<int>           conn_count{0};
     SSL_CTX*                   ssl_ctx = nullptr; // null = TLS not configured
@@ -1035,13 +1037,23 @@ struct SmtpServer::Impl {
             if (mech != "PLAIN" && mech != "LOGIN") {
                 return error_reply(fd, sess, "504 5.7.4 AUTH mechanism not supported\r\n");
             }
-            if (smtp_validate_auth(initial)) {
-                sess->auth_ok    = true;
-                sess->msg.authenticated = true;
-                send_reply(fd, sess, "235 2.7.0 Authentication successful\r\n");
-            } else {
-                error_reply(fd, sess, "535 5.7.8 Authentication credentials invalid\r\n");
-            }
+            // The check queries a database and derives a password hash: off the event loop. On the loop it
+            // held up every other connection for as long as it took. No further line of this session is
+            // processed until the reply is out.
+            auths.enqueue_raw([this, fd, sess, initial] {
+                if (sess->closed) return;
+                const bool ok = smtp_validate_auth(initial);
+                loop->post([this, fd, sess, ok] {
+                    if (sess->closed) return;
+                    if (ok) {
+                        sess->auth_ok    = true;
+                        sess->msg.authenticated = true;
+                        send_reply(fd, sess, "235 2.7.0 Authentication successful\r\n");
+                    } else {
+                        error_reply(fd, sess, "535 5.7.8 Authentication credentials invalid\r\n");
+                    }
+                });
+            });
             return false;
         }
         if (verb == "MAIL") {
@@ -1196,6 +1208,7 @@ struct SmtpServer::Impl {
         // The lookup may query a database: off the event loop, on its own threads (a slow database must not
         // hold up delivery). The session processes no further line until the reply is out.
         lookups.enqueue_raw([this, fd, sess, addr] {
+            if (sess->closed) return;
             std::string name;
             const SmtpRcpt found = smtp_find_recipient(addr, name);
             loop->post([this, fd, sess, found, name] {
@@ -1333,6 +1346,7 @@ SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
     smtp_warn_nobody_can_receive();
     impl_->pool.start(workers);
     impl_->lookups.start(2);
+    impl_->auths.start(2);
 
     auto bind_port = [&](int port, bool submission) {
         if (port <= 0) return;
@@ -1358,6 +1372,7 @@ SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
 }
 
 SmtpServer::~SmtpServer() {
+    impl_->auths.shutdown();
     impl_->lookups.shutdown();
     impl_->pool.shutdown();
     if (impl_->ssl_ctx) { SSL_CTX_free(impl_->ssl_ctx); impl_->ssl_ctx = nullptr; }
