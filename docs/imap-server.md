@@ -9,7 +9,15 @@ embedded mail servers are not part of the Windows build).
 Clients can connect and **list, read, write (APPEND), flag, delete, search, and receive
 instant notifications (IDLE push)** — all over TLS. Messages are addressed by sequence
 number: persistent UIDs are not supported yet, so the `UID` command and the `UID` FETCH item
-are answered with `NO [CANNOT]`. Clients that depend on UID commands will not work fully.
+are answered with `NO [CANNOT]`. **Desktop and phone mail apps are not supported yet.**
+
+| Client (tested 3 December 2026) | Result |
+|---|---|
+| Python `imaplib` with sequence numbers | works (`RFC822`, `BODY[]`) |
+| `curl` 7.88, `;MAILINDEX=n` | works (`;UID=n` does not) |
+| fetchmail 6.4.37 | does not work: needs `BODY.PEEK[TEXT]` |
+| mutt 2.2.12, mbsync (isync), offlineimap | do not work: need UIDs |
+| Thunderbird, Apple Mail, Outlook, Roundcube | not tested; they rely on UIDs |
 
 ---
 
@@ -21,7 +29,7 @@ Add to your `.env` file:
 # --- Incoming mail chain (SMTP receives → Maildir → IMAP serves) ---
 LOOK_SMTP_PORT=25                 # MTA (server→server delivery)
 LOOK_SMTP_SUB_PORT=587            # Submission (AUTH required; local recipients only)
-LOOK_SMTP_LOCAL_DOMAINS=myapp.com # local domains (open relay prevention)
+LOOK_SMTP_LOCAL_DOMAINS=myapp.com # local domains; mail is accepted only for the users below
 
 LOOK_IMAP_PORT=143                # IMAP (upgraded with STARTTLS)
 LOOK_IMAP_PORT_TLS=993            # IMAPS (implicit TLS) — optional
@@ -103,7 +111,7 @@ per message (no OOM).
 
 ## IDLE — Instant Notification (RFC 2177)
 
-Professional and mobile clients receive new mail via **push** instead of polling:
+A client that supports IDLE receives new mail via **push** instead of polling:
 
 ```
 C: a1 IDLE

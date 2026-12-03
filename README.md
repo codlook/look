@@ -51,13 +51,16 @@ route("GET", "/ping", fn() => response::json(["ok" => true]))
 # Path params + auth
 route("POST", "/login", function() {
     $body  = request::json()
-    $token = jwt_sign(["id" => $body.id], env("JWT_SECRET"))
+    $secret = env("JWT_SECRET")
+    if ($secret == "") { throw "JWT_SECRET is not set" }   # never sign with an empty key
+    $token = jwt_sign(["id" => $body.id], $secret)
     response::json(["token" => $token])
 })
 
 # Route group — shared prefix + middleware, written once (nestable)
 $auth = function() {
-    if (request::header("X-Api-Key") != env("API_KEY")) {
+    $key = env("API_KEY")                      # "" when unset: refuse, do not compare
+    if ($key == "" || request::header("X-Api-Key") != $key) {
         response::json(["error" => "forbidden"], 403); stop()
     }
 }
@@ -241,8 +244,9 @@ compiling to native machine code is not a goal.
   `request::get("page", 1)`, like `env(key, default)`.
 - **Mail servers are opt-in and unequal in maturity.** Neither listens unless you
   set `LOOK_SMTP_PORT` / `LOOK_IMAP_PORT`.
-  **SMTP only receives**: it takes mail for your own domains and refuses every other
-  recipient (send with `mail::` and a provider). `SIZE` and recipient caps are
+  **SMTP only receives**: it takes mail for defined mail users at your own domains and
+  refuses every other recipient (send with `mail::` and a provider). There is no size limit
+  on mailboxes. `SIZE` and recipient caps are
   *enforced* (not just advertised). Incoming mail is not checked (no SPF or DKIM
   verification, no greylisting or spam scoring) and `From` is not verified — do not
   use it for authorization decisions, and put the server behind a filter if you accept

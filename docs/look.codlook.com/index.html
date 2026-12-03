@@ -230,7 +230,7 @@
       <div class="rcard"><span class="badge">Security</span><h4>crypto:: + auth:: + JWT</h4><p><code>sha256</code>, <code>hmac_sha256</code>, <code>rs256_sign/verify</code>, base64url, UUID v4, timing-safe <code>constant_compare</code> — no external deps. Passwords: <code>auth::hash</code> (PBKDF2). JWT builds on this.</p></div>
       <div class="rcard"><span class="badge">Security</span><h4>Rate limiter — token bucket</h4><p>Two layers: per-IP burst + global cap. <code>LOOK_RATE_LIMIT_*</code> — your code doesn't change, it's at the runtime level.</p></div>
       <div class="rcard"><span class="badge">Security</span><h4>SMTP hardening</h4><p>Receive-only: no relaying, recipients outside your domains are refused. Size, recipient and per-IP limits.</p></div>
-      <div class="rcard"><span class="badge">Mail server</span><h4>Embedded SMTP + IMAP</h4><p>Built-in MTA (25/587) + IMAP4rev1 (143/993). SMTP → Maildir, IMAP → Thunderbird/Roundcube. No Dovecot/Postfix needed.</p></div>
+      <div class="rcard"><span class="badge">Mail server</span><h4>Embedded SMTP + IMAP</h4><p>Built-in SMTP (receives) + IMAP4rev1 (143/993). SMTP → Maildir, IMAP → your webmail or scripts. No Dovecot/Postfix needed.</p></div>
       <div class="rcard"><span class="badge">Error handling</span><h4>error:: — typed errors</h4><p>Throw with <code>throw</code>; <code>error::new($type,$msg)</code> for structured errors. <code>try/catch</code> + <code>error::is / code / message</code>.</p></div>
       <div class="rcard"><span class="badge">Module</span><h4>http:: — outbound HTTP client</h4><p>GET/POST/PUT/PATCH/DELETE. JSON body, custom headers, timeout, TLS included. Fan-out API calls with <code>parallel()</code>.</p></div>
       <div class="rcard"><span class="badge">Ecosystem</span><h4>Package + module system</h4><p><code>lk install github.com/...</code> — JWT, payments and more. No registry, no config. <a href="packages.html" style="color:var(--red)">Packages →</a></p></div>
@@ -570,7 +570,7 @@ SMTP :25/:587  ─deliver─▶  &lt;LOOK_MAIL_DIR&gt;/&lt;user&gt;/inbox  ◀�
       <span>PBKDF2 authentication</span>
       <span class="ok">ASan+UBSan fuzz: 0 UB</span>
     </div>
-    <p style="margin-top:26px;color:rgba(255,255,255,0.6);font-size:15px">Thunderbird, Roundcube, Apple Mail and mobile clients connect directly — list, read, compose, search, get live notifications. All over TLS.</p>
+    <p style="margin-top:26px;color:rgba(255,255,255,0.6);font-size:15px">List, read, upload, search and get live notifications by sequence number, over TLS. For webmail and scripts: desktop and phone mail apps need persistent UIDs, which are not supported yet.</p>
   </div>
 </section>
 

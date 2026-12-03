@@ -1406,11 +1406,18 @@ A common need is "every route under `/admin` requires auth." You do **not**
 
 ```lk
 use string
+use jwt
+
+function jwt_secret() {
+    $secret = env("JWT_SECRET")
+    if ($secret == "") { throw "JWT_SECRET is not set" }
+    return $secret
+}
 
 before_route(function() {
     if (string::starts_with(request::path(), "/admin")) {
-        $token = request::header("Authorization")
-        $payload = jwt_verify(string::replace($token, "Bearer ", ""), env("JWT_SECRET", ""))
+        $token = request::header("Authorization") ?? ""
+        $payload = jwt_verify(string::replace($token, "Bearer ", ""), jwt_secret())
         if ($payload == null) {
             response::json(["error" => "forbidden"], 403)
             stop()
@@ -1432,8 +1439,18 @@ route("DELETE", "/admin/users/{id}", function($id) { /* ... */ })
  concatenate, middleware accumulates outer-to-inner):
 
 ```lk
+use string
+use jwt
+
+function jwt_secret() {
+    $secret = env("JWT_SECRET")
+    if ($secret == "") { throw "JWT_SECRET is not set" }
+    return $secret
+}
+
 $auth = function() {
-    if (jwt_verify(request::header("Authorization"), env("JWT_SECRET", "")) == null) {
+    $header = request::header("Authorization") ?? ""
+    if (jwt_verify(string::replace($header, "Bearer ", ""), jwt_secret()) == null) {
         response::json(["error" => "forbidden"], 403)
         stop()
     }
@@ -1448,7 +1465,7 @@ route::group("/admin", [$auth], function() {
     })
 })
 
-route("GET", "/public", function() { # outside the group — no prefix, no $auth })
+route("GET", "/public", function() { /* outside the group — no prefix, no $auth */ })
 ```
 
 > **Deliberately minimal.** `route::group()` does exactly two things —
@@ -3641,9 +3658,16 @@ db::exec($conn, "INSERT INTO tokens (id,token,user_id) VALUES (?,?,?)",
 
 ```lk
 # the jwt module is built on top of crypto::
-use "pkg/jwt/jwt.lk"
-$token = jwt_sign(["user_id" => 42], "secret", ["exp" => 3600])
-$payload = jwt_verify($token, "secret")
+use jwt
+
+function jwt_secret() {
+    $secret = env("JWT_SECRET")
+    if ($secret == "") { throw "JWT_SECRET is not set" }
+    return $secret
+}
+
+$token = jwt_sign(["user_id" => 42], jwt_secret(), ["exp" => 3600])
+$payload = jwt_verify($token, jwt_secret())
 if ($payload == null) {
     response::status(401)
     return
@@ -3672,17 +3696,19 @@ if (count($rows) == 0) { # no such user }
 if (!auth::verify($password, $rows[0]["password"])) { # wrong password }
 ```
 
-## JWT — `pkg/jwt`
+## JWT — `use jwt`
 
-LOOK's official JWT package. Built on top of the `crypto::` module — zero extra dependency. HS256 (HMAC-SHA256) signing, verification, payload reading. Installed with `look install`.
+LOOK's official JWT package. Built on top of the `crypto::` module — zero extra dependency. HS256 (HMAC-SHA256) signing, verification, payload reading. Installed with `lk module install`.
 
 ### Installation
 
-```lk
-look install github.com/Codlook/look-packages
+```
+lk module install github.com/codlook/look-modules/jwt
 ```
 
-After installation it extracts to `pkg/Codlook/look-packages/jwt/jwt.lk`. For a shortcut you can use a `pkg/jwt/` symlink folder in your project root, or the direct path.
+The module is installed for your user and loaded with `use jwt`.
+
+> **Never verify with an empty or default secret.** `env("JWT_SECRET")` is an empty string when the variable is not set, and the module accepts it: anyone can then sign a token your application accepts. Read the secret through a function that stops when it is missing, as below.
 
 ### Functions
 
@@ -3697,21 +3723,28 @@ After installation it extracts to `pkg/Codlook/look-packages/jwt/jwt.lk`. For a 
 | Field | Type | Description |
 | --- | --- | --- |
 | exp | int | Validity in seconds (e.g. 3600 = 1 hour) |
-| iss | string | Issuer — who generated the token |
-| aud | string | Audience — who the token is for |
+
+No other option has an effect. Put claims such as `iss` or `aud` into `$payload` yourself and check them after verifying: `jwt_verify` checks only the signature and `exp`. A token without `exp` never expires.
 
 ### Basic Usage
 
 ```lk
-use "pkg/jwt/jwt.lk"
+use jwt
+
+function jwt_secret() {
+    $secret = env("JWT_SECRET")
+    if ($secret == "") { throw "JWT_SECRET is not set" }
+    return $secret
+}
+
 # Generate a token — valid for 1 hour
 $token = jwt_sign(
     ["user_id" => 42, "role" => "admin"],
-    env("JWT_SECRET", "secret"),
+    jwt_secret(),
     ["exp" => 3600]
 )
 # Verify a token — null: invalid signature or expired
-$payload = jwt_verify($token, env("JWT_SECRET", "secret"))
+$payload = jwt_verify($token, jwt_secret())
 if ($payload == null) {
     response::json(["error" => "Unauthorized"], 401)
     return
@@ -3722,15 +3755,27 @@ print("User: " . $payload["user_id"])  # → 42
 ### API Protection — Middleware Pattern
 
 ```lk
-use "pkg/jwt/jwt.lk"
+use db
+use auth
+use json
+use string
+use jwt
+
+function jwt_secret() {
+    $secret = env("JWT_SECRET")
+    if ($secret == "") { throw "JWT_SECRET is not set" }
+    return $secret
+}
+
+$conn = db::connect("sqlite://app.db")
+
 function auth_required() {
     $header = request::header("Authorization") ?? ""
+    $token = request::header("X-Token") ?? ""
     if (string::starts_with($header, "Bearer ")) {
         $token = string::substr($header, 7)
-    } else {
-        $token = request::header("X-Token") ?? ""
     }
-    $payload = jwt_verify($token, env("JWT_SECRET", ""))
+    $payload = jwt_verify($token, jwt_secret())
     if ($payload == null) {
         response::json(["error" => "Invalid token"], 401)
         return null
@@ -3742,35 +3787,26 @@ route("GET", "/api/profile", function() use ($conn) {
     $user = auth_required()
     if ($user == null) { return }
 
-    $rows = db::query($conn, "SELECT * FROM users WHERE id=?", [$user["user_id"]])
-    print(json::encode($rows[0]))
+    $rows = db::query($conn, "SELECT id, email FROM users WHERE id=?", [$user["user_id"]])
+    response::json($rows[0])
 })
+
 route("POST", "/api/login", function() use ($conn) {
     $email    = request::post("email") ?? ""
-    $password    = request::post("password") ?? ""
+    $password = request::post("password") ?? ""
     $rows     = db::query($conn, "SELECT * FROM users WHERE email=?", [$email])
     if (count($rows) == 0 || !auth::verify($password, $rows[0]["password_hash"])) {
         response::json(["error" => "Invalid credentials"], 401)
         return
     }
-    $token = jwt_sign(["user_id" => $rows[0]["id"]], env("JWT_SECRET", ""), ["exp" => 86400])
-    print(json::encode(["ok" => true, "token" => $token]))
+    $token = jwt_sign(["user_id" => $rows[0]["id"]], jwt_secret(), ["exp" => 86400])
+    response::json(["ok" => true, "token" => $token])
 })
 ```
 
-### Official Package Repository
+### Official modules
 
-JWT and other official packages live in the **[github.com/Codlook/look-packages](https://github.com/Codlook/look-packages)** repository.
-
-```lk
-# Install the official Codlook package repository (jwt, stripe-wrapper, etc.)
-look install github.com/Codlook/look-packages
-
-# Then use it:
-use "pkg/Codlook/look-packages/jwt/jwt.lk"
-# Or the shortcut (as an extra line in look.lock):
-use "pkg/jwt/jwt.lk"  # pkg/jwt/ → pkg/Codlook/look-packages/jwt/ symlink
-```
+JWT and the other official modules live in **[github.com/codlook/look-modules](https://github.com/codlook/look-modules)**.
 
 ## use http
 
@@ -4071,9 +4107,12 @@ DoS-protection parameters for the embedded SMTP server (runs inside `--mode http
 
 The embedded SMTP *delivers* the letter to Maildir; to let users read it, enable the embedded
  **IMAP server** (`LOOK_IMAP_PORT`). The two share the same `mail_users`
- table and the same Maildir — SMTP receives, IMAP serves. Thunderbird, Roundcube, Apple Mail
- and mobile clients can connect and list, read, write, search (`SEARCH`) mail and
- receive instant notifications (`IDLE` push). RFC 3501 + RFC 2177. No Dovecot/Courier required.
+ table and the same Maildir — SMTP receives, IMAP serves. Messages are addressed by sequence
+ number; persistent UIDs are not supported yet, so it is meant as a webmail or script backend.
+ **Desktop and phone mail apps are not supported yet.** Tested: Python `imaplib` (sequence numbers) and
+ `curl` (`;MAILINDEX=n`) work; mutt, mbsync, offlineimap (they need UIDs) and fetchmail (needs
+ `BODY.PEEK[TEXT]`) do not. Thunderbird, Apple Mail, Outlook and Roundcube were not tested; they rely on
+ UIDs, so do not expect them to work. RFC 3501 + RFC 2177. No Dovecot/Courier required.
 
 | Env Var | Default | Description |
 | --- | --- | --- |
@@ -4127,7 +4166,8 @@ db::exec($conn,
 
 $auth = function() {
  # Header or token verification
- if (request::header("X-Admin-Token") != env("ADMIN_TOKEN")) {
+ $token = env("ADMIN_TOKEN")
+ if ($token == "" || request::header("X-Admin-Token") != $token) {
  response::status(401)
  response::json(["error" => "Unauthorized"])
  stop()
@@ -4158,6 +4198,8 @@ LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb
 ### No Relaying
 
 The embedded SMTP server accepts recipients only in `LOOK_SMTP_LOCAL_DOMAINS`. Any other recipient is refused with `550` at `RCPT TO` — for a logged-in user too, because nothing would send the message.
+
+Within those domains it takes mail only for **defined users**: an `active=1` address in `mail_users` (`LOOK_MAIL_USER_DB`, else `LOOK_SMTP_USER_DB`), or without a database the address in `LOOK_MAIL_USER`. Any other name gets `550 5.1.1` (`451` while the database cannot be reached). With no user defined nothing is received, and the server says so at start. There are no aliases or catch-all, and no size limit on mailboxes: give the mail directory its own filesystem or a quota.
 
 ## Embedded Mail Server — SMTP + IMAP
 
@@ -4203,7 +4245,7 @@ LOOK_MAIL_DIR=/var/mail/look
 | `STARTTLS` | Upgrades a plaintext connection to TLS (RFC 3501 §6.2.1) |
 | `LOGIN` | `mail_users` PBKDF2 verification (or dev single-user) |
 | `SELECT · EXAMINE · STATUS · LIST · LSUB` | Select/examine mailbox; Maildir++ subfolders |
-| `FETCH` | seq-set · `FLAGS UID RFC822.SIZE BODY[] BODY[HEADER] BODY[TEXT]` |
+| `FETCH` | seq-set · `FLAGS RFC822 RFC822.HEADER RFC822.SIZE BODY[] BODY[HEADER] BODY[TEXT]` (no `UID`, `BODY.PEEK`, `ENVELOPE`) |
 | `STORE · EXPUNGE` | Change flags (read/deleted), purge `\Deleted` |
 | `APPEND` | Upload a message from the client to the mailbox (literal + flags) |
 | `SEARCH` | flag · `FROM/TO/CC/SUBJECT` · `BODY/TEXT` · `HEADER` · seq-set — AND-ed |

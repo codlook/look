@@ -1411,11 +1411,18 @@ Stack trace:
   place:</p>
 
   <pre><code><span class="kw">use</span> <span class="str">string</span>
+<span class="kw">use</span> jwt
+
+<span class="kw">function</span> <span class="fn">jwt_secret</span>() {
+    <span class="var">$secret</span> = <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>)
+    <span class="kw">if</span> (<span class="var">$secret</span> == <span class="str">""</span>) { <span class="kw">throw</span> <span class="str">"JWT_SECRET is not set"</span> }
+    <span class="kw">return</span> <span class="var">$secret</span>
+}
 
 <span class="fn">before_route</span>(<span class="kw">function</span>() {
     <span class="kw">if</span> (<span class="ns">string::</span><span class="fn">starts_with</span>(<span class="ns">request::</span><span class="fn">path</span>(), <span class="str">"/admin"</span>)) {
-        <span class="var">$token</span> = <span class="ns">request::</span><span class="fn">header</span>(<span class="str">"Authorization"</span>)
-        <span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="ns">string::</span><span class="fn">replace</span>(<span class="var">$token</span>, <span class="str">"Bearer "</span>, <span class="str">""</span>), <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>, <span class="str">""</span>))
+        <span class="var">$token</span> = <span class="ns">request::</span><span class="fn">header</span>(<span class="str">"Authorization"</span>) ?? <span class="str">""</span>
+        <span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="ns">string::</span><span class="fn">replace</span>(<span class="var">$token</span>, <span class="str">"Bearer "</span>, <span class="str">""</span>), <span class="fn">jwt_secret</span>())
         <span class="kw">if</span> (<span class="var">$payload</span> == <span class="lit">null</span>) {
             <span class="ns">response::</span><span class="fn">json</span>([<span class="str">"error"</span> => <span class="str">"forbidden"</span>], <span class="num">403</span>)
             <span class="fn">stop</span>()
@@ -1434,8 +1441,18 @@ Stack trace:
   prefix and the group's middleware chain — you write the shared part once. Groups nest (prefixes
   concatenate, middleware accumulates outer-to-inner):</p>
 
-  <pre><code><span class="var">$auth</span> = <span class="kw">function</span>() {
-    <span class="kw">if</span> (<span class="fn">jwt_verify</span>(<span class="ns">request::</span><span class="fn">header</span>(<span class="str">"Authorization"</span>), <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>, <span class="str">""</span>)) == <span class="lit">null</span>) {
+  <pre><code><span class="kw">use</span> <span class="str">string</span>
+<span class="kw">use</span> jwt
+
+<span class="kw">function</span> <span class="fn">jwt_secret</span>() {
+    <span class="var">$secret</span> = <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>)
+    <span class="kw">if</span> (<span class="var">$secret</span> == <span class="str">""</span>) { <span class="kw">throw</span> <span class="str">"JWT_SECRET is not set"</span> }
+    <span class="kw">return</span> <span class="var">$secret</span>
+}
+
+<span class="var">$auth</span> = <span class="kw">function</span>() {
+    <span class="var">$header</span> = <span class="ns">request::</span><span class="fn">header</span>(<span class="str">"Authorization"</span>) ?? <span class="str">""</span>
+    <span class="kw">if</span> (<span class="fn">jwt_verify</span>(<span class="ns">string::</span><span class="fn">replace</span>(<span class="var">$header</span>, <span class="str">"Bearer "</span>, <span class="str">""</span>), <span class="fn">jwt_secret</span>()) == <span class="lit">null</span>) {
         <span class="ns">response::</span><span class="fn">json</span>([<span class="str">"error"</span> => <span class="str">"forbidden"</span>], <span class="num">403</span>)
         <span class="fn">stop</span>()
     }
@@ -3565,9 +3582,16 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
 
   <h3>Using it with the JWT module</h3>
   <pre><code><span class="cm"># the jwt module is built on top of crypto::</span>
-<span class="kw">use</span> <span class="str">"pkg/jwt/jwt.lk"</span>
-<span class="var">$token</span> = <span class="fn">jwt_sign</span>([<span class="str">"user_id"</span> => <span class="num">42</span>], <span class="str">"secret"</span>, [<span class="str">"exp"</span> => <span class="num">3600</span>])
-<span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="var">$token</span>, <span class="str">"secret"</span>)
+<span class="kw">use</span> jwt
+
+<span class="kw">function</span> <span class="fn">jwt_secret</span>() {
+    <span class="var">$secret</span> = <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>)
+    <span class="kw">if</span> (<span class="var">$secret</span> == <span class="str">""</span>) { <span class="kw">throw</span> <span class="str">"JWT_SECRET is not set"</span> }
+    <span class="kw">return</span> <span class="var">$secret</span>
+}
+
+<span class="var">$token</span> = <span class="fn">jwt_sign</span>([<span class="str">"user_id"</span> => <span class="num">42</span>], <span class="fn">jwt_secret</span>(), [<span class="str">"exp"</span> => <span class="num">3600</span>])
+<span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="var">$token</span>, <span class="fn">jwt_secret</span>())
 <span class="kw">if</span> (<span class="var">$payload</span> == <span class="kw">null</span>) {
     <span class="ns">response::</span><span class="fn">status</span>(<span class="num">401</span>)
     <span class="kw">return</span>
@@ -3598,13 +3622,15 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
 </section>
 
 <section id="jwt">
-  <h2>JWT — <code>pkg/jwt</code></h2>
+  <h2>JWT — <code>use jwt</code></h2>
 
-  <p class="lead">LOOK's official JWT package. Built on top of the <code>crypto::</code> module — zero extra dependency. HS256 (HMAC-SHA256) signing, verification, payload reading. Installed with <code>look install</code>.</p>
+  <p class="lead">LOOK's official JWT package. Built on top of the <code>crypto::</code> module — zero extra dependency. HS256 (HMAC-SHA256) signing, verification, payload reading. Installed with <code>lk module install</code>.</p>
 
   <h3>Installation</h3>
-  <pre><code>look install github.com/Codlook/look-packages</code></pre>
-  <p>After installation it extracts to <code>pkg/Codlook/look-packages/jwt/jwt.lk</code>. For a shortcut you can use a <code>pkg/jwt/</code> symlink folder in your project root, or the direct path.</p>
+  <pre><code>lk module install github.com/codlook/look-modules/jwt</code></pre>
+  <p>The module is installed for your user and loaded with <code>use jwt</code>.</p>
+
+  <div class="callout warn"><p><strong>Never verify with an empty or default secret.</strong> <code>env("JWT_SECRET")</code> is an empty string when the variable is not set, and the module accepts it: anyone can then sign a token your application accepts. Read the secret through a function that stops when it is missing, as below.</p></div>
 
   <h3>Functions</h3>
   <table>
@@ -3618,20 +3644,26 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
   <table>
     <tr><th>Field</th><th>Type</th><th>Description</th></tr>
     <tr><td>exp</td><td>int</td><td>Validity in seconds (e.g. 3600 = 1 hour)</td></tr>
-    <tr><td>iss</td><td>string</td><td>Issuer — who generated the token</td></tr>
-    <tr><td>aud</td><td>string</td><td>Audience — who the token is for</td></tr>
   </table>
+  <p>No other option has an effect. Put claims such as <code>iss</code> or <code>aud</code> into <code>$payload</code> yourself and check them after verifying: <code>jwt_verify</code> checks only the signature and <code>exp</code>. A token without <code>exp</code> never expires.</p>
 
   <h3>Basic Usage</h3>
-  <pre><code><span class="kw">use</span> <span class="str">"pkg/jwt/jwt.lk"</span>
+  <pre><code><span class="kw">use</span> jwt
+
+<span class="kw">function</span> <span class="fn">jwt_secret</span>() {
+    <span class="var">$secret</span> = <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>)
+    <span class="kw">if</span> (<span class="var">$secret</span> == <span class="str">""</span>) { <span class="kw">throw</span> <span class="str">"JWT_SECRET is not set"</span> }
+    <span class="kw">return</span> <span class="var">$secret</span>
+}
+
 <span class="cm"># Generate a token — valid for 1 hour</span>
 <span class="var">$token</span> = <span class="fn">jwt_sign</span>(
     [<span class="str">"user_id"</span> => <span class="num">42</span>, <span class="str">"role"</span> => <span class="str">"admin"</span>],
-    <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>, <span class="str">"secret"</span>),
+    <span class="fn">jwt_secret</span>(),
     [<span class="str">"exp"</span> => <span class="num">3600</span>]
 )
 <span class="cm"># Verify a token — null: invalid signature or expired</span>
-<span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="var">$token</span>, <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>, <span class="str">"secret"</span>))
+<span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="var">$token</span>, <span class="fn">jwt_secret</span>())
 <span class="kw">if</span> (<span class="var">$payload</span> == <span class="kw">null</span>) {
     <span class="ns">response::</span><span class="fn">json</span>([<span class="str">"error"</span> => <span class="str">"Unauthorized"</span>], <span class="num">401</span>)
     <span class="kw">return</span>
@@ -3639,15 +3671,27 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
 <span class="fn">print</span>(<span class="str">"User: "</span> . <span class="var">$payload</span>[<span class="str">"user_id"</span>])  <span class="cm"># → 42</span></code></pre>
 
   <h3>API Protection — Middleware Pattern</h3>
-  <pre><code><span class="kw">use</span> <span class="str">"pkg/jwt/jwt.lk"</span>
+  <pre><code><span class="kw">use</span> db
+<span class="kw">use</span> auth
+<span class="kw">use</span> json
+<span class="kw">use</span> string
+<span class="kw">use</span> jwt
+
+<span class="kw">function</span> <span class="fn">jwt_secret</span>() {
+    <span class="var">$secret</span> = <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>)
+    <span class="kw">if</span> (<span class="var">$secret</span> == <span class="str">""</span>) { <span class="kw">throw</span> <span class="str">"JWT_SECRET is not set"</span> }
+    <span class="kw">return</span> <span class="var">$secret</span>
+}
+
+<span class="var">$conn</span> = <span class="ns">db::</span><span class="fn">connect</span>(<span class="str">"sqlite://app.db"</span>)
+
 <span class="kw">function</span> <span class="fn">auth_required</span>() {
     <span class="var">$header</span> = <span class="ns">request::</span><span class="fn">header</span>(<span class="str">"Authorization"</span>) ?? <span class="str">""</span>
-    <span class="kw">if</span> (<span class="fn">string::starts_with</span>(<span class="var">$header</span>, <span class="str">"Bearer "</span>)) {
-        <span class="var">$token</span> = <span class="fn">string::substr</span>(<span class="var">$header</span>, <span class="num">7</span>)
-    } <span class="kw">else</span> {
-        <span class="var">$token</span> = <span class="ns">request::</span><span class="fn">header</span>(<span class="str">"X-Token"</span>) ?? <span class="str">""</span>
+    <span class="var">$token</span> = <span class="ns">request::</span><span class="fn">header</span>(<span class="str">"X-Token"</span>) ?? <span class="str">""</span>
+    <span class="kw">if</span> (<span class="ns">string::</span><span class="fn">starts_with</span>(<span class="var">$header</span>, <span class="str">"Bearer "</span>)) {
+        <span class="var">$token</span> = <span class="ns">string::</span><span class="fn">substr</span>(<span class="var">$header</span>, <span class="num">7</span>)
     }
-    <span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="var">$token</span>, <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>, <span class="str">""</span>))
+    <span class="var">$payload</span> = <span class="fn">jwt_verify</span>(<span class="var">$token</span>, <span class="fn">jwt_secret</span>())
     <span class="kw">if</span> (<span class="var">$payload</span> == <span class="kw">null</span>) {
         <span class="ns">response::</span><span class="fn">json</span>([<span class="str">"error"</span> => <span class="str">"Invalid token"</span>], <span class="num">401</span>)
         <span class="kw">return</span> <span class="kw">null</span>
@@ -3659,30 +3703,24 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
     <span class="var">$user</span> = <span class="fn">auth_required</span>()
     <span class="kw">if</span> (<span class="var">$user</span> == <span class="kw">null</span>) { <span class="kw">return</span> }
 
-    <span class="var">$rows</span> = <span class="ns">db::</span><span class="fn">query</span>(<span class="var">$conn</span>, <span class="str">"SELECT * FROM users WHERE id=?"</span>, [<span class="var">$user</span>[<span class="str">"user_id"</span>]])
-    <span class="fn">print</span>(<span class="fn">json::encode</span>(<span class="var">$rows</span>[<span class="num">0</span>]))
+    <span class="var">$rows</span> = <span class="ns">db::</span><span class="fn">query</span>(<span class="var">$conn</span>, <span class="str">"SELECT id, email FROM users WHERE id=?"</span>, [<span class="var">$user</span>[<span class="str">"user_id"</span>]])
+    <span class="ns">response::</span><span class="fn">json</span>(<span class="var">$rows</span>[<span class="num">0</span>])
 })
+
 <span class="fn">route</span>(<span class="str">"POST"</span>, <span class="str">"/api/login"</span>, <span class="kw">function</span>() <span class="kw">use</span> (<span class="var">$conn</span>) {
     <span class="var">$email</span>    = <span class="ns">request::</span><span class="fn">post</span>(<span class="str">"email"</span>) ?? <span class="str">""</span>
-    <span class="var">$password</span>    = <span class="ns">request::</span><span class="fn">post</span>(<span class="str">"password"</span>) ?? <span class="str">""</span>
+    <span class="var">$password</span> = <span class="ns">request::</span><span class="fn">post</span>(<span class="str">"password"</span>) ?? <span class="str">""</span>
     <span class="var">$rows</span>     = <span class="ns">db::</span><span class="fn">query</span>(<span class="var">$conn</span>, <span class="str">"SELECT * FROM users WHERE email=?"</span>, [<span class="var">$email</span>])
     <span class="kw">if</span> (<span class="fn">count</span>(<span class="var">$rows</span>) == <span class="num">0</span> || !<span class="ns">auth::</span><span class="fn">verify</span>(<span class="var">$password</span>, <span class="var">$rows</span>[<span class="num">0</span>][<span class="str">"password_hash"</span>])) {
         <span class="ns">response::</span><span class="fn">json</span>([<span class="str">"error"</span> => <span class="str">"Invalid credentials"</span>], <span class="num">401</span>)
         <span class="kw">return</span>
     }
-    <span class="var">$token</span> = <span class="fn">jwt_sign</span>([<span class="str">"user_id"</span> => <span class="var">$rows</span>[<span class="num">0</span>][<span class="str">"id"</span>]], <span class="fn">env</span>(<span class="str">"JWT_SECRET"</span>, <span class="str">""</span>), [<span class="str">"exp"</span> => <span class="num">86400</span>])
-    <span class="fn">print</span>(<span class="fn">json::encode</span>([<span class="str">"ok"</span> => <span class="kw">true</span>, <span class="str">"token"</span> => <span class="var">$token</span>]))
+    <span class="var">$token</span> = <span class="fn">jwt_sign</span>([<span class="str">"user_id"</span> => <span class="var">$rows</span>[<span class="num">0</span>][<span class="str">"id"</span>]], <span class="fn">jwt_secret</span>(), [<span class="str">"exp"</span> => <span class="num">86400</span>])
+    <span class="ns">response::</span><span class="fn">json</span>([<span class="str">"ok"</span> => <span class="kw">true</span>, <span class="str">"token"</span> => <span class="var">$token</span>])
 })</code></pre>
 
-  <h3>Official Package Repository</h3>
-  <p>JWT and other official packages live in the <strong><a href="https://github.com/Codlook/look-packages" target="_blank">github.com/Codlook/look-packages</a></strong> repository.</p>
-  <pre><code><span class="cm"># Install the official Codlook package repository (jwt, stripe-wrapper, etc.)</span>
-look install github.com/Codlook/look-packages
-
-<span class="cm"># Then use it:</span>
-<span class="kw">use</span> <span class="str">"pkg/Codlook/look-packages/jwt/jwt.lk"</span>
-<span class="cm"># Or the shortcut (as an extra line in look.lock):</span>
-<span class="kw">use</span> <span class="str">"pkg/jwt/jwt.lk"</span>  <span class="cm"># pkg/jwt/ → pkg/Codlook/look-packages/jwt/ symlink</span></code></pre>
+  <h3>Official modules</h3>
+  <p>JWT and the other official modules live in <strong><a href="https://github.com/codlook/look-modules" target="_blank">github.com/codlook/look-modules</a></strong>.</p>
 </section>
 
 <section id="http">
@@ -4010,9 +4048,13 @@ jobs::run(5000)</code></pre>
   <p>
     The embedded SMTP <em>delivers</em> the letter to Maildir; to let users read it, enable the embedded
     <strong>IMAP server</strong> (<code>LOOK_IMAP_PORT</code>). The two share the same <code>mail_users</code>
-    table and the same Maildir — SMTP receives, IMAP serves. Thunderbird, Roundcube, Apple Mail
-    and mobile clients can connect and list, read, write, search (<code>SEARCH</code>) mail and
-    receive instant notifications (<code>IDLE</code> push). RFC 3501 + RFC 2177. No Dovecot/Courier required.
+    table and the same Maildir &mdash; SMTP receives, IMAP serves. Messages are addressed by sequence
+    number; persistent UIDs are not supported yet, so it is meant as a webmail or script backend.
+    <strong>Desktop and phone mail apps are not supported yet.</strong> Tested: Python
+    <code>imaplib</code> (sequence numbers) and <code>curl</code> (<code>;MAILINDEX=n</code>) work; mutt,
+    mbsync, offlineimap (they need UIDs) and fetchmail (needs <code>BODY.PEEK[TEXT]</code>) do not.
+    Thunderbird, Apple Mail, Outlook and Roundcube were not tested; they rely on UIDs, so do not expect them
+    to work. RFC 3501 + RFC 2177. No Dovecot/Courier required.
   </p>
   <table>
     <tr><th>Env Var</th><th>Default</th><th>Description</th></tr>
@@ -4068,7 +4110,8 @@ db::exec($conn,
   <p>Admin panel example — protected with route-level middleware:</p>
   <pre><code class="lk">$auth = function() {
     <span class="cm"># Header or token verification</span>
-    if (request::header("X-Admin-Token") != env("ADMIN_TOKEN")) {
+    $token = env("ADMIN_TOKEN")
+    if ($token == "" || request::header("X-Admin-Token") != $token) {
         response::status(401)
         response::json(["error" => "Unauthorized"])
         stop()
@@ -4100,6 +4143,7 @@ LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb
 
   <h3>No Relaying</h3>
   <p>The embedded SMTP server accepts recipients only in <code>LOOK_SMTP_LOCAL_DOMAINS</code>. Any other recipient is refused with <code>550</code> at <code>RCPT TO</code> — for a logged-in user too, because nothing would send the message.</p>
+  <p>Within those domains it takes mail only for <strong>defined users</strong>: an <code>active=1</code> address in <code>mail_users</code> (<code>LOOK_MAIL_USER_DB</code>, else <code>LOOK_SMTP_USER_DB</code>), or without a database the address in <code>LOOK_MAIL_USER</code>. Any other name gets <code>550 5.1.1</code> (<code>451</code> while the database cannot be reached). With no user defined nothing is received, and the server says so at start. There are no aliases or catch-all, and no size limit on mailboxes: give the mail directory its own filesystem or a quota.</p>
 </section>
 
 <section id="mail-sunucu">
@@ -4149,7 +4193,7 @@ LOOK_MAIL_DIR=/var/mail/look</code></pre>
     <tr><td><code>STARTTLS</code></td><td>Upgrades a plaintext connection to TLS (RFC 3501 §6.2.1)</td></tr>
     <tr><td><code>LOGIN</code></td><td><code>mail_users</code> PBKDF2 verification (or dev single-user)</td></tr>
     <tr><td><code>SELECT · EXAMINE · STATUS · LIST · LSUB</code></td><td>Select/examine mailbox; Maildir++ subfolders</td></tr>
-    <tr><td><code>FETCH</code></td><td>seq-set · <code>FLAGS UID RFC822.SIZE BODY[] BODY[HEADER] BODY[TEXT]</code></td></tr>
+    <tr><td><code>FETCH</code></td><td>seq-set · <code>FLAGS RFC822 RFC822.HEADER RFC822.SIZE BODY[] BODY[HEADER] BODY[TEXT]</code> (no <code>UID</code>, <code>BODY.PEEK</code>, <code>ENVELOPE</code>)</td></tr>
     <tr><td><code>STORE · EXPUNGE</code></td><td>Change flags (read/deleted), purge <code>\Deleted</code></td></tr>
     <tr><td><code>APPEND</code></td><td>Upload a message from the client to the mailbox (literal + flags)</td></tr>
     <tr><td><code>SEARCH</code></td><td>flag · <code>FROM/TO/CC/SUBJECT</code> · <code>BODY/TEXT</code> · <code>HEADER</code> · seq-set — AND-ed</td></tr>
