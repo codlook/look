@@ -78,13 +78,12 @@ WORKDIR /app
 
 # ── Ports ─────────────────────────────────────────────────────────────────────
 # 7400  — HTTP standalone / FastCGI
-# 587   — SMTP submission (authenticated, STARTTLS required)
-# 465   — SMTPS (implicit TLS)
-# 25 intentionally NOT exposed in production:
-#   - Blocked by default on AWS / GCP / Hetzner
-#   - Plesk's own Postfix occupies :25 on the host
-# 2525 — alternative MTA port for testing (no OS privilege required)
-EXPOSE 7400 587 465 2525
+# 2525  — SMTP, when LOOK_SMTP_PORT=2525 (publish as -p 25:2525)
+# 1143  — IMAP,  when LOOK_IMAP_PORT=1143
+# 1993  — IMAPS, when LOOK_IMAP_PORT_TLS=1993
+# The mail ports are above 1024 because the process does not run as root. Mail is off
+# unless those variables are set.
+EXPOSE 7400 2525 1143 1993
 
 # ── Health check ──────────────────────────────────────────────────────────────
 # HTTP GET /health — app must respond 200. lk-fcgi HTTP mode serves this.
