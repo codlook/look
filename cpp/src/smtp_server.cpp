@@ -330,6 +330,21 @@ static bool smtp_validate_auth(const std::string& b64) {
     return false;
 }
 
+// The user database of the mail servers (LOOK_MAIL_USER_DB, else LOOK_SMTP_USER_DB); empty = none.
+static std::string smtp_mail_user_db() {
+    const char* e = std::getenv("LOOK_MAIL_USER_DB");
+    if (!e || !*e) e = std::getenv("LOOK_SMTP_USER_DB");
+    return e ? e : "";
+}
+
+// A user name becomes a Maildir path component: no separators, no "..", no control characters.
+static bool smtp_safe_mailbox_name(const std::string& name) {
+    if (name.empty() || name.find("..") != std::string::npos) return false;
+    for (unsigned char c : name)
+        if (c == '/' || c == '\\' || c == '\0' || c < 0x20) return false;
+    return true;
+}
+
 // ── Shared mail authentication (IMAP LOGIN + future services) ─────────────
 bool mail_user_auth(const std::string& user, const std::string& pass,
                     std::string& maildir_out) {
@@ -337,22 +352,24 @@ bool mail_user_auth(const std::string& user, const std::string& pass,
     if (user.empty() || pass.empty()) return false;
     // SECURITY: the username becomes a Maildir path component — reject traversal/control
     // characters up front (defense-in-depth even if authenticated).
-    for (unsigned char c : user)
-        if (c == '/' || c == '\\' || c == '\0' || c < 0x20) return false;
-    if (user.find("..") != std::string::npos) return false;
+    if (!smtp_safe_mailbox_name(user)) return false;
 
     bool ok = false;
-    const char* db_dsn = std::getenv("LOOK_MAIL_USER_DB");
-    if (!db_dsn || !*db_dsn) db_dsn = std::getenv("LOOK_SMTP_USER_DB");
-    if (db_dsn && *db_dsn) {
+    // The mailbox is named as the user is DEFINED, not as typed at login: SMTP delivery does the same, so a
+    // database that compares addresses without regard to case leads both to one directory.
+    std::string name = user;
+    const std::string db_dsn = smtp_mail_user_db();
+    if (!db_dsn.empty()) {
         try {
             auto conn = smtp_make_db_conn(db_dsn);
             auto rows = conn->execute(
-                "SELECT password FROM mail_users WHERE email=? AND active=1",
+                "SELECT email, password FROM mail_users WHERE email=? AND active=1",
                 {DbParam::from_text(user)});
             if (!rows.empty())
-                for (auto& col : rows[0])
-                    if (col.first == "password") { ok = smtp_pbkdf2_verify(pass, col.second.str); break; }
+                for (auto& col : rows[0]) {
+                    if (col.first == "password") ok = smtp_pbkdf2_verify(pass, col.second.str);
+                    else if (col.first == "email") name = col.second.str;
+                }
         } catch (const std::exception& e) {
             Logger::instance().log(LogLevel::LOG_ERROR, "imap",
                 std::string("auth DB error: ") + e.what());
@@ -370,12 +387,12 @@ bool mail_user_auth(const std::string& user, const std::string& pass,
             ok = (diff == 0) && (user == eu) && (pass == ep);
         }
     }
-    if (!ok) return false;
+    if (!ok || !smtp_safe_mailbox_name(name)) return false;
 
     const char* base = std::getenv("LOOK_MAIL_DIR");
     if (!base || !*base) base = "/var/mail/look";
     // INBOX = the same path as SMTP delivery: <base>/<user>/inbox
-    maildir_out = (fs::path(base) / user / "inbox").string();
+    maildir_out = (fs::path(base) / name / "inbox").string();
     return true;
 }
 
@@ -392,13 +409,14 @@ static std::string smtp_norm_domain(std::string d) {
     for (char& c : d) c = (char)std::tolower((unsigned char)c);
     return d;
 }
+static std::string smtp_local_domains() {
+    const char* e = std::getenv("LOOK_SMTP_LOCAL_DOMAINS");
+    if (e && *e) return e;
+    e = std::getenv("LOOK_MAIL_DOMAIN");
+    return e ? e : "";
+}
 static bool is_local_domain(const std::string& addr_domain) {
-    std::string cfg = []() -> std::string {
-        const char* e = std::getenv("LOOK_SMTP_LOCAL_DOMAINS");
-        if (e && *e) return e;
-        e = std::getenv("LOOK_MAIL_DOMAIN");
-        return (e && *e) ? e : "";
-    }();
+    const std::string cfg = smtp_local_domains();
     if (cfg.empty()) return false; // no domains configured → reject all
     std::string want = smtp_norm_domain(addr_domain);
     if (want.empty()) return false;
@@ -408,6 +426,71 @@ static bool is_local_domain(const std::string& addr_domain) {
         if (smtp_norm_domain(d) == want) return true;
     }
     return false;
+}
+
+// ── Recipients: only defined mail users ──────────────────────────────────────
+// Mail is taken only for a user that exists: an active address in mail_users, or, without a user database,
+// LOOK_MAIL_USER. No other name gets a directory. With neither defined every recipient is refused (warned at
+// start).
+// `name` is the address as the user is defined, which is the mailbox directory. Blocks (database): worker only.
+enum class SmtpRcpt { FOUND, UNKNOWN, TEMPFAIL };
+
+static std::string smtp_fold_address(std::string a) {
+    while (!a.empty() && a.back() == '.') a.pop_back();   // trailing dot of a fully qualified domain
+    for (char& c : a)
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    return a;
+}
+
+static SmtpRcpt smtp_find_recipient(std::string addr, std::string& name) {
+    while (!addr.empty() && addr.back() == '.') addr.pop_back();
+    const std::string dsn = smtp_mail_user_db();
+    if (!dsn.empty()) {
+        try {
+            auto conn = smtp_make_db_conn(dsn);
+            auto rows = conn->execute("SELECT email FROM mail_users WHERE email=? AND active=1",
+                                      {DbParam::from_text(addr)});
+            if (!rows.empty())
+                for (auto& col : rows[0])
+                    if (col.first == "email" && smtp_safe_mailbox_name(col.second.str)) {
+                        name = col.second.str;
+                        return SmtpRcpt::FOUND;
+                    }
+            return SmtpRcpt::UNKNOWN;
+        } catch (const std::exception& e) {
+            // Not "unknown": a permanent refusal would lose mail for a user who exists. The sender retries.
+            Logger::instance().log(LogLevel::LOG_ERROR, "smtp",
+                std::string("recipient lookup DB error: ") + e.what());
+            return SmtpRcpt::TEMPFAIL;
+        }
+    }
+    const char* user = std::getenv("LOOK_MAIL_USER");
+    if (user && smtp_safe_mailbox_name(user) && smtp_fold_address(user) == smtp_fold_address(addr)) {
+        name = user;
+        return SmtpRcpt::FOUND;
+    }
+    return SmtpRcpt::UNKNOWN;
+}
+
+// A setup that can receive nothing says so at start, and why.
+static void smtp_warn_nobody_can_receive() {
+    auto warn = [](const std::string& m) { Logger::instance().log(LogLevel::LOG_WARN, "smtp", m); };
+    if (smtp_local_domains().empty())
+        warn("No local domain is configured, so every recipient is refused with 550 and no mail is received. "
+             "Set LOOK_SMTP_LOCAL_DOMAINS (or LOOK_MAIL_DOMAIN).");
+    if (!smtp_mail_user_db().empty()) return;
+    const char* user = std::getenv("LOOK_MAIL_USER");
+    if (!user || !*user) {
+        warn("No mail user is defined, so every recipient is refused with 550 and no mail is received. "
+             "Set LOOK_MAIL_USER (with LOOK_MAIL_PASS), or a user database in LOOK_MAIL_USER_DB or "
+             "LOOK_SMTP_USER_DB.");
+        return;
+    }
+    const std::string u = user;
+    const size_t at = u.rfind('@');
+    if (at == std::string::npos || (!smtp_local_domains().empty() && !is_local_domain(u.substr(at + 1))))
+        warn("LOOK_MAIL_USER is not an address at a local domain, so no recipient can match it and no mail "
+             "is received. Use the full address, for example info@example.com.");
 }
 
 // ── SMTP session state machine ────────────────────────────────────────────────
@@ -631,7 +714,8 @@ static SSL_CTX* make_smtp_ssl_ctx() {
 
 struct SmtpServer::Impl {
     std::unique_ptr<EventLoop> loop;
-    SmtpWorkerPool             pool;
+    SmtpWorkerPool             pool;      // delivery
+    SmtpWorkerPool             lookups;   // recipient checks (database), apart from delivery
     SmtpHandler                handler;
     std::atomic<int>           conn_count{0};
     SSL_CTX*                   ssl_ctx = nullptr; // null = TLS not configured
@@ -1092,28 +1176,42 @@ struct SmtpServer::Impl {
         });
     }
 
-    // Validate recipient: local domain only + rcpt limit
-    bool validate_rcpt(int fd, std::shared_ptr<SmtpSession> sess,
-                       const std::string& addr) {
-        if (addr.empty()) {
-            error_reply(fd, sess, "501 5.1.3 Bad recipient address\r\n");
-            return false;
-        }
-        if ((int)sess->msg.rcpt_to.size() >= smtp_max_rcpt()) {
-            error_reply(fd, sess, "452 4.5.3 Too many recipients\r\n");
-            return false;
-        }
+    // RCPT TO: rcpt limit, local domain, defined user. Returns false (a reply or a lookup is in flight).
+    bool handle_rcpt(int fd, std::shared_ptr<SmtpSession> sess,
+                     const std::string& line) {
+        std::string addr;
+        smtp_extract_addr(line, addr);   // malformed syntax → addr empty → 501
+        if (addr.empty())
+            return error_reply(fd, sess, "501 5.1.3 Bad recipient address\r\n");
+        if ((int)sess->msg.rcpt_to.size() >= smtp_max_rcpt())
+            return error_reply(fd, sess, "452 4.5.3 Too many recipients\r\n");
         // This server only receives: it has no outgoing delivery, so it takes mail for its own domains only -
         // from everyone, logged in or not. Accepting an outside address would answer "250" for a message that
         // is written to disk and never sent. Outgoing mail goes through mail:: with a provider.
         size_t at = addr.rfind('@');
         std::string domain = (at != std::string::npos) ? addr.substr(at + 1) : "";
-        if (!is_local_domain(domain)) {
-            error_reply(fd, sess, "550 5.7.1 Relay access denied: this server only receives mail for "
+        if (!is_local_domain(domain))
+            return error_reply(fd, sess, "550 5.7.1 Relay access denied: this server only receives mail for "
                 "LOOK_SMTP_LOCAL_DOMAINS, it does not send\r\n");
-            return false;
-        }
-        return true;
+        // The lookup may query a database: off the event loop, on its own threads (a slow database must not
+        // hold up delivery). The session processes no further line until the reply is out.
+        lookups.enqueue_raw([this, fd, sess, addr] {
+            std::string name;
+            const SmtpRcpt found = smtp_find_recipient(addr, name);
+            loop->post([this, fd, sess, found, name] {
+                if (sess->closed) return;
+                if (found == SmtpRcpt::FOUND) {
+                    sess->msg.rcpt_to.push_back(name);
+                    sess->state = SmtpState::RCPT_TO;
+                    send_reply(fd, sess, "250 2.1.5 OK\r\n");
+                } else if (found == SmtpRcpt::UNKNOWN) {
+                    error_reply(fd, sess, "550 5.1.1 No such user here\r\n");
+                } else {
+                    error_reply(fd, sess, "451 4.3.0 Recipient cannot be checked now, try again later\r\n");
+                }
+            });
+        });
+        return false;
     }
 
     bool handle_mail_from_state(int fd, std::shared_ptr<SmtpSession> sess,
@@ -1121,25 +1219,12 @@ struct SmtpServer::Impl {
         if (verb != "RCPT") {
             return error_reply(fd, sess, "503 5.5.1 Need RCPT TO\r\n");
         }
-        std::string addr;
-        smtp_extract_addr(line, addr);   // malformed syntax → addr empty → validate_rcpt gives 501
-        if (!validate_rcpt(fd, sess, addr)) return false;
-        sess->msg.rcpt_to.push_back(addr);
-        sess->state = SmtpState::RCPT_TO;
-        send_reply(fd, sess, "250 2.1.5 OK\r\n");
-        return false;
+        return handle_rcpt(fd, sess, line);
     }
 
     bool handle_rcpt_to_state(int fd, std::shared_ptr<SmtpSession> sess,
                                const std::string& verb, const std::string& line) {
-        if (verb == "RCPT") {
-            std::string addr;
-            smtp_extract_addr(line, addr);   // malformed syntax → addr empty → 501
-            if (!validate_rcpt(fd, sess, addr)) return false;
-            sess->msg.rcpt_to.push_back(addr);
-            send_reply(fd, sess, "250 2.1.5 OK\r\n");
-            return false;
-        }
+        if (verb == "RCPT") return handle_rcpt(fd, sess, line);
         if (verb == "DATA") {
             sess->state = SmtpState::DATA_INIT;
             send_reply(fd, sess, "354 Start mail input; end with <CRLF>.<CRLF>\r\n",
@@ -1245,7 +1330,9 @@ SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
         Logger::instance().log(LogLevel::LOG_INFO, "smtp",
             "STARTTLS is offered (LOOK_SMTP_CERT). On the submission port, AUTH and MAIL need TLS first.");
     }
+    smtp_warn_nobody_can_receive();
     impl_->pool.start(workers);
+    impl_->lookups.start(2);
 
     auto bind_port = [&](int port, bool submission) {
         if (port <= 0) return;
@@ -1271,6 +1358,7 @@ SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
 }
 
 SmtpServer::~SmtpServer() {
+    impl_->lookups.shutdown();
     impl_->pool.shutdown();
     if (impl_->ssl_ctx) { SSL_CTX_free(impl_->ssl_ctx); impl_->ssl_ctx = nullptr; }
 }

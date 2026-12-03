@@ -797,6 +797,19 @@ DKIM signing was removed with it: `LOOK_SMTP_DKIM_DOMAIN`, `LOOK_SMTP_DKIM_SELEC
 `LOOK_SMTP_DKIM_KEY_FILE` are ignored, and a warning is logged at start if one is still set.
 Your provider signs for your domain.
 
+### The SMTP server takes mail only for defined users — define your recipients before upgrading
+
+A recipient of the embedded SMTP server must now be a mail user:
+
+- with `LOOK_MAIL_USER_DB` or `LOOK_SMTP_USER_DB`: an address with `active=1` in `mail_users`;
+- otherwise the address in `LOOK_MAIL_USER` (a full address such as `info@example.com`).
+
+Every other recipient gets `550 5.1.1 No such user here` (`451` while the database cannot be
+reached). **A setup that only sets a local domain and no user receives nothing after the upgrade;**
+a warning at start says so. If you collected mail for arbitrary addresses, define each one: there
+are no aliases or catch-all. Mail already in other directories under `LOOK_MAIL_DIR` stays there.
+A message is now stored under the address as the user is defined, not as the sender typed it.
+
 ### `mail::send` with `SMTP_TLS=none` sends a login only to a loopback server — was any server
 
 In 1.0.x, `SMTP_TLS=none` with `SMTP_USER` set sent the user name and password in clear text to

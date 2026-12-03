@@ -36,7 +36,7 @@ command -v python3 >/dev/null 2>&1 || { echo "  (skipped: python3 is required)";
 
 echo 'route("GET","/",function(){ return response::text("ok") })' > "$TMP/app.lk"
 mkdir -p "$TMP/maildir"
-LOOK_SMTP_PORT=$PORT LOOK_MAIL_DIR="$TMP/maildir" LOOK_SMTP_LOCAL_DOMAINS=localhost \
+LOOK_SMTP_PORT=$PORT LOOK_MAIL_DIR="$TMP/maildir" LOOK_SMTP_LOCAL_DOMAINS=localhost LOOK_MAIL_USER=u@localhost \
   "$FCGI" --mode http --port $HTTP_PORT --workers $W "$TMP/app.lk" >"$TMP/srv.log" 2>&1 &
 SRV=$!
 for i in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$HTTP_PORT/" 2>/dev/null && break; sleep 0.5; done

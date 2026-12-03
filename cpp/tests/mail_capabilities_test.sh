@@ -58,7 +58,7 @@ def ehlo(port):
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 tag = "with a certificate" if cert else "without a certificate"
 UTF8_FROM = b"MAIL FROM:<g\xc3\xb6nderen@\xc3\xb6rnek.test> SMTPUTF8\r\n"
-UTF8_RCPT = b"RCPT TO:<\xc3\xbc@localhost>\r\n"
+UTF8_RCPT = b"RCPT TO:<u@localhost> NOTIFY=NEVER\r\n"
 
 # ---- SMTP, port 25
 s, caps = ehlo(sport)
@@ -75,7 +75,7 @@ check([x[:3] for x in r.split("\r\n") if x] == ["250", "250", "354"], "[SMTP PIP
 check(one(s, b"Subject: EIGHT\r\n\r\n\xc3\xa7\xc4\x9f\xff\xfe raw\r\n.\r\n", 6).startswith("250"), "[SMTP 8BITMIME] a body with bytes above 127 is accepted")
 check(wait_for(b"Subject: EIGHT") and any(b"\xc3\xa7\xc4\x9f\xff\xfe raw" in f for f in files()), "[SMTP 8BITMIME] the bytes are stored unchanged")
 a = one(s, UTF8_FROM); b = one(s, UTF8_RCPT); c = one(s, b"DATA\r\n"); d = one(s, b"Subject: UTF8BOX\r\n\r\nx\r\n.\r\n", 6)
-check(a.startswith("250") and b.startswith("250") and c.startswith("354") and d.startswith("250") and wait_for(b"Subject: UTF8BOX"), "[SMTP SMTPUTF8] a message with UTF-8 addresses is accepted and delivered", [a, b, c, d])
+check(a.startswith("250") and b.startswith("250") and c.startswith("354") and d.startswith("250") and wait_for(b"Subject: UTF8BOX"), "[SMTP SMTPUTF8] a message with a UTF-8 sender address is accepted and delivered", [a, b, c, d])
 s.close()
 
 def tls_after_starttls(s):

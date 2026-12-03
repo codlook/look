@@ -31,7 +31,7 @@ command -v python3 >/dev/null 2>&1 || { echo "  (skipped: python3 required)"; ex
 
 echo 'route("GET","/",function(){ return response::text("ok") })' > "$TMP/app.lk"
 mkdir -p "$TMP/maildir"
-LOOK_SMTP_PORT=$PORT LOOK_MAIL_DIR="$TMP/maildir" LOOK_SMTP_LOCAL_DOMAINS=localhost \
+LOOK_SMTP_PORT=$PORT LOOK_MAIL_DIR="$TMP/maildir" LOOK_SMTP_LOCAL_DOMAINS=localhost LOOK_MAIL_USER=u@localhost \
   LOOK_SMTP_DKIM_KEY_FILE="$TMP/none.pem" \
   "$FCGI" --mode http --port $HTTP_PORT "$TMP/app.lk" >"$TMP/srv.log" 2>&1 &
 SRV=$!

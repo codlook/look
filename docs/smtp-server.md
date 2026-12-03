@@ -13,6 +13,12 @@ are not part of the Windows build).
   Maildir. It does **not** send: a recipient in any other domain is refused with `550` at
   `RCPT TO`, for a logged-in user too. Send outgoing mail with `mail::` and a provider; DKIM
   signing for your domain is the provider's job.
+- **Only defined users.** A recipient must be a [mail user](#mail-users) at a local domain; any
+  other name gets `550 5.1.1 No such user here`. With no user defined, or no local domain, nothing
+  is received, and the server says so at start.
+- **No size limit on mailboxes.** One message is limited (`LOOK_SMTP_MAX_MSG_SIZE`), but neither a
+  mailbox nor the mail directory as a whole. Put `LOOK_MAIL_DIR` on its own filesystem or give it a
+  quota.
 - **`From` is not verified.** Neither the `From:` header nor the envelope sender (`MAIL FROM`) of a
   received message is checked, and a logged-in user may put any address there. Do not use them for
   authorization decisions.
@@ -29,7 +35,7 @@ LOOK_SMTP_SUB_PORT=587
 LOOK_SMTP_LOCAL_DOMAINS=myapp.com
 LOOK_SMTP_CERT=/etc/look/mail.crt
 LOOK_SMTP_KEY=/etc/look/mail.key
-LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb
+LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb   # the users who can receive and log in
 LOOK_MAIL_DIR=/var/mail/look
 ```
 
@@ -48,7 +54,9 @@ lk-fcgi --mode http --port 7400 --workers 4
 | `LOOK_SMTP_SUB_PORT` | 0 | Submission port (587) — AUTH is required before `MAIL FROM` |
 | `LOOK_SMTP_LOCAL_DOMAINS` | — | Comma-separated list of local domains (falls back to `LOOK_MAIL_DOMAIN`). Only recipients in these domains are accepted, from everyone: with none configured, every recipient is refused. |
 | `LOOK_SMTP_CERT` / `LOOK_SMTP_KEY` | — | TLS certificate and private key (PEM). When set, `STARTTLS` is offered; on the submission port AUTH and MAIL need TLS first. Also shared by the IMAP server. |
-| `LOOK_SMTP_USER_DB` | — | `mysql://...` DSN. AUTH is checked against the `mail_users` table. |
+| `LOOK_SMTP_USER_DB` | — | `mysql://...` DSN. AUTH is checked against the `mail_users` table, and so are recipients (unless `LOOK_MAIL_USER_DB` is set). |
+| `LOOK_MAIL_USER_DB` | — | `mysql://...` DSN of the `mail_users` table for recipients and IMAP LOGIN, if it is not the one in `LOOK_SMTP_USER_DB`. |
+| `LOOK_MAIL_USER` / `LOOK_MAIL_PASS` | — | Without a user database: the one mail user. A full address (`info@myapp.com`). |
 | `LOOK_SMTP_AUTH_TOKEN` | — | Simple single-token auth (for testing/development): the AUTH password must equal the token. Fallback when no DB is configured. |
 | `LOOK_SMTP_AUTH_DISABLED` | — | `true` refuses every AUTH attempt. |
 | `LOOK_SMTP_BANNER` | `localhost` | Host name in the `220` greeting and the EHLO reply |
@@ -62,10 +70,26 @@ lk-fcgi --mode http --port 7400 --workers 4
 
 ---
 
+## Mail users
+
+Mail is accepted only for a user who is defined:
+
+- **with a user database** (`LOOK_MAIL_USER_DB`, else `LOOK_SMTP_USER_DB`): an address with
+  `active=1` in `mail_users`. `LOOK_MAIL_USER` does not count then. Whether `Info@` and `info@` are
+  the same address is the column's collation (MySQL's usual `_ci` collations: yes). If the database
+  cannot be reached the reply is `451`, so the sender tries again later.
+- **without one:** `LOOK_MAIL_USER`, compared without regard to ASCII letter case.
+- **with neither:** every recipient is refused.
+
+The message is stored under the address as the user is defined, whatever case the sender typed.
+There are no aliases and no catch-all: define every address you want mail for (`postmaster@`
+included). As with any server that refuses unknown recipients, a sender can learn from the replies
+which addresses exist; the error limit per connection slows that down but does not prevent it.
+
 ## User Database (`mail_users`)
 
 When the `LOOK_SMTP_USER_DB` DSN is set, SMTP AUTH PLAIN checks credentials against the
-`mail_users` table.
+`mail_users` table, and recipients are looked up there.
 
 ```sql
 CREATE TABLE mail_users (
@@ -109,6 +133,7 @@ route("POST", "/admin/mail-user-add", function() {
 | Feature | Detail |
 |---------|--------|
 | No relaying | Any recipient outside `LOOK_SMTP_LOCAL_DOMAINS`, logged in or not → `550 5.7.1 Relay access denied: this server only receives mail for LOOK_SMTP_LOCAL_DOMAINS, it does not send` |
+| Defined users only | A name that is not a mail user → `550 5.1.1 No such user here`; user database unreachable → `451 4.3.0` |
 | No sender checks | Incoming messages are not checked with SPF or DKIM (and no DNS query is made for them); put a filtering relay in front if you accept mail from the open internet |
 | PBKDF2-HMAC-SHA256 | AUTH passwords in `pbkdf2$sha256$100000$...` format — compatible with `auth::hash()` |
 | Per-IP connection limit | More than `LOOK_SMTP_MAX_CONNS_IP` connections from one IP → `421 4.3.2 Too many connections from your IP` |
@@ -133,8 +158,9 @@ INBOX from the right place (see [imap-server.md](imap-server.md)).
     inbox/ ...
 ```
 
-> Because the recipient name is a directory component, unsafe recipients containing `/` `\`
-> `..` or control characters are skipped during delivery (path traversal protection).
+> `<recipient>` is the address as the mail user is defined. Because it is a directory component,
+> a name containing `/` `\` `..` or control characters is never accepted (path traversal
+> protection).
 
 ---
 

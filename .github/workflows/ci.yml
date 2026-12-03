@@ -1399,6 +1399,8 @@ jobs:
         run: |
           cd cpp
           bash tests/smtp_test.sh build/lk-fcgi 7826
+          # mail is accepted only for defined users (550), a database that cannot be asked answers 451
+          bash tests/smtp_recipient_test.sh build/lk-fcgi 7890
           bash tests/smtp_slowloris_test.sh build/lk-fcgi 7830
           bash tests/smtp_late_reply_test.sh build/lk-fcgi 7834
           bash tests/smtp_pipelining_test.sh build/lk-fcgi 7841
@@ -2111,6 +2113,11 @@ jobs:
         run: |
           cd cpp
           bash tests/mysql_caching_sha2_ci.sh ./build/lk
+      - name: "SMTP recipients looked up in the mail_users table (MySQL 8)"
+        timeout-minutes: 5
+        run: |
+          cd cpp
+          bash tests/smtp_recipient_test.sh build/lk-fcgi 7890 build/lk "mysql://root:rootpw@127.0.0.1:3306/lookci"
       # A connection MySQL closes (wait_timeout, restart, KILL) does not kill LOOK: SIGPIPE killed
       # lk and lk-fcgi in FastCGI mode (exit 141). The test KILLs the connections itself.
       - name: "A dropped MySQL connection does not kill lk / lk-fcgi"

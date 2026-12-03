@@ -60,7 +60,7 @@ for i in range(20):
     time.sleep(0.5)
 print("delivered=" + " ".join(sorted(got)))
 PY
-LOOK_SMTP_PORT=$PORT LOOK_MAIL_DIR="$TMP/md" LOOK_SMTP_LOCAL_DOMAINS=localhost "$FCGI" --mode http --port $HPORT "$TMP/app.lk" > "$TMP/log.txt" 2>&1 & pid=$!
+LOOK_SMTP_PORT=$PORT LOOK_MAIL_DIR="$TMP/md" LOOK_SMTP_LOCAL_DOMAINS=localhost LOOK_MAIL_USER=u@localhost "$FCGI" --mode http --port $HPORT "$TMP/app.lk" > "$TMP/log.txt" 2>&1 & pid=$!
 for i in $(seq 1 40); do curl -s -o /dev/null -m 1 "localhost:$HPORT/" && break; sleep 0.2; done; sleep 0.5
 out="$(python3 "$TMP/client.py" "$PORT" "$TMP/md" 2>&1)"
 fail=0
