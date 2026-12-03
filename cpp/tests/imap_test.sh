@@ -99,5 +99,50 @@ else
   fail=1
 fi
 
+# Every requested item is answered under the name it was asked by (RFC 3501 §7.4.2). RFC822.HEADER used to
+# come back as BODY[HEADER] (fetchmail gives up on that), and of two message parts only one was sent.
+mkdir -p "$TMP/md/u@localhost/inbox/new"
+printf 'Subject: NAMED\r\n\r\nthe body\r\n' > "$TMP/md/u@localhost/inbox/new/1.named"
+cat > "$TMP/names.py" <<'PYEOF'
+import imaplib, re, sys
+m = imaplib.IMAP4("127.0.0.1", int(sys.argv[1])); m.login("u@localhost", "s123"); m.select("INBOX")
+for items in ("RFC822", "RFC822.HEADER", "BODY[]", "BODY[HEADER]", "BODY[TEXT]", "(RFC822.HEADER BODY[TEXT] FLAGS)"):
+    typ, data = m.fetch("1", items)
+    got = []
+    for d in data:
+        head = d[0] if isinstance(d, tuple) else d
+        got += [x.decode() for x in re.findall(rb"(RFC822\.HEADER|RFC822\.SIZE|RFC822|BODY\[[A-Z]*\]|FLAGS)", head)]
+        if isinstance(d, tuple): got.append(str(len(d[1])))
+    print("%s=%s" % (items, ",".join(got)))
+m.logout()
+PYEOF
+names=$(timeout 60 python3 "$TMP/names.py" $IMAP_PORT 2>&1)
+want="RFC822=RFC822,28
+RFC822.HEADER=RFC822.HEADER,18
+BODY[]=BODY[],28
+BODY[HEADER]=BODY[HEADER],18
+BODY[TEXT]=BODY[TEXT],10
+(RFC822.HEADER BODY[TEXT] FLAGS)=RFC822.HEADER,18,BODY[TEXT],10,FLAGS"
+if [ "$names" = "$want" ]; then
+  echo "  PASS IMAP: each FETCH item is answered under its own name, with its own data"
+else
+  echo "  FAIL IMAP FETCH item names:"; printf '%s\n' "$names" | sed 's/^/       got /'; fail=1
+fi
+
+# SIGTERM ends the process at once, with exit 0, also while a client is connected. It used to hang on the IMAP
+# accept thread for the whole 30 s shutdown limit and exit 1.
+exec 3<>/dev/tcp/127.0.0.1/$IMAP_PORT
+t0=$(date +%s)
+kill -TERM "$SRV"
+wait "$SRV"; rc=$?
+took=$(( $(date +%s) - t0 ))
+exec 3<&- 3>&-
+SRV=""
+if [ $rc = 0 ] && [ $took -le 5 ]; then
+  echo "  PASS IMAP: SIGTERM stops the server (${took} s, exit 0)"
+else
+  echo "  FAIL IMAP: SIGTERM took ${took} s, exit $rc (expected at most 5 s, exit 0)"; fail=1
+fi
+
 [ $fail = 0 ] && echo "PASS: IMAP server" || echo "FAIL: IMAP server"
 exit $fail

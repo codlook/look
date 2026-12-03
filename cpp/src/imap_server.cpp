@@ -564,7 +564,7 @@ struct ImapServer::Impl {
         size_t skip = 4;
         if (p == std::string::npos) { p = msg.find("\n\n"); skip = 2; }
         if (p == std::string::npos) { hdr = msg; body.clear(); return; }
-        hdr  = msg.substr(0, p + (skip == 4 ? 2 : 1));  // header end including CRLF
+        hdr  = msg.substr(0, p + skip);  // includes the blank line that ends the header (RFC 3501 6.4.5)
         body = msg.substr(p + skip);
     }
 
@@ -866,13 +866,14 @@ struct ImapServer::Impl {
                 // Unsupported item: substring search used to ignore it —
                 // a client asking for BODY[HEADER.FIELDS (FROM)], BODY.PEEK[], ENVELOPE ... silently got an
                 // EMPTY FETCH. Now every item must be recognized; otherwise an explicit BAD.
+                std::vector<std::string> toks;   // the requested items, in the order asked
                 {
                     std::string list = items;
                     while (!list.empty() && list.front() == ' ') list.erase(0, 1);
                     while (!list.empty() && list.back() == ' ') list.pop_back();
                     if (list.size() >= 2 && list.front() == '(' && list.back() == ')')
                         list = list.substr(1, list.size() - 2);
-                    std::vector<std::string> toks; std::string cur; int depth = 0;
+                    std::string cur; int depth = 0;
                     for (char ch : list) {
                         if (ch == '[' || ch == '(') depth++;
                         else if ((ch == ']' || ch == ')') && depth > 0) depth--;
@@ -900,38 +901,31 @@ struct ImapServer::Impl {
                 if (!parse_seqset(seqset, msgs.size(), lo, hi)) {
                     send_all(fd, tag + " OK FETCH completed (empty)\r\n"); continue;
                 }
-                bool want_flags = items.find("FLAGS") != std::string::npos;
-                bool want_size  = items.find("RFC822.SIZE") != std::string::npos;
-                // "RFC822" asks for the full body; it does not include "RFC822.SIZE"/"RFC822.HEADER".
-                bool rfc822_full = (items.find("RFC822") != std::string::npos &&
-                                    items.find("RFC822.") == std::string::npos);
-                bool want_hdr   = items.find("BODY[HEADER]")!= std::string::npos || items.find("RFC822.HEADER") != std::string::npos;
-                bool want_text  = items.find("BODY[TEXT]")  != std::string::npos;
-                bool want_full  = items.find("BODY[]") != std::string::npos || rfc822_full;
-
                 // Process + send each message ONE BY ONE — memory is bounded to a single message (OOM protection)
                 for (size_t i = lo; i <= hi; i++) {
                     std::string raw;
                     if (!read_file_capped(msgs[i-1], raw)) continue;  // huge/unreadable message -> skip
                     std::string hdr, body; split_header_body(raw, hdr, body);
 
-                    std::string parts;
-                    // Report ALL flags (consistent with STORE) — not only \Seen
-                    if (want_flags) parts += "FLAGS " + maildir_to_imap_flags(maildir_flags(msgs[i-1])) + " ";
-                    // (UID is rejected above — giving the sequence
-                    //  number as the UID while there is no persistent UID would have been silent data corruption.)
-                    if (want_size)  parts += "RFC822.SIZE " + std::to_string(raw.size()) + " ";
-                    std::string literal;
-                    if (want_full)      { parts += "BODY[] ";       literal = raw;  }
-                    else if (want_hdr)  { parts += "BODY[HEADER] "; literal = hdr;  }
-                    else if (want_text) { parts += "BODY[TEXT] ";   literal = body; }
-
-                    std::string resp = "* " + std::to_string(i) + " FETCH (" ;
-                    // trim the trailing space at the end of parts
-                    while (!parts.empty() && parts.back() == ' ') parts.pop_back();
-                    resp += parts;
-                    if (!literal.empty() || want_full || want_hdr || want_text)
-                        resp += " {" + std::to_string(literal.size()) + "}\r\n" + literal;
+                    // Every requested item is answered, under the name it was asked by (RFC 3501 §7.4.2):
+                    // fetchmail rejects "BODY[HEADER]" as the answer to RFC822.HEADER, and only one of two
+                    // requested message parts used to be sent. (UID is rejected above.)
+                    // One message part is sent per write, so memory stays bounded to about one message.
+                    std::string resp = "* " + std::to_string(i) + " FETCH (";
+                    bool first = true, sent = true;
+                    for (const std::string& t : toks) {
+                        if (!first) resp += " ";
+                        first = false;
+                        // Report ALL flags (consistent with STORE) — not only \Seen
+                        if (t == "FLAGS") { resp += "FLAGS " + maildir_to_imap_flags(maildir_flags(msgs[i-1])); continue; }
+                        if (t == "RFC822.SIZE") { resp += "RFC822.SIZE " + std::to_string(raw.size()); continue; }
+                        const std::string& part = (t == "BODY[]" || t == "RFC822") ? raw
+                                                : (t == "BODY[TEXT]") ? body : hdr;
+                        resp += t + " {" + std::to_string(part.size()) + "}\r\n" + part;
+                        if (!(sent = send_all(fd, resp))) break;
+                        resp.clear();
+                    }
+                    if (!sent) break;
                     resp += ")\r\n";
                     if (!send_all(fd, resp)) break;
                 }
@@ -1249,6 +1243,12 @@ bool ImapServer::start() {
 
 void ImapServer::stop() {
     if (!impl_->running.exchange(false)) return;
+#if !defined(_WIN32)
+    // close() alone does not wake a thread blocked in accept() on Linux: the join below never returned and the
+    // process ended only when the shutdown time limit (30 s) was up, with exit code 1.
+    if (impl_->listen_fd >= 0)     ::shutdown(impl_->listen_fd, SHUT_RDWR);
+    if (impl_->listen_fd_tls >= 0) ::shutdown(impl_->listen_fd_tls, SHUT_RDWR);
+#endif
     if (impl_->listen_fd >= 0)     { close(impl_->listen_fd);     impl_->listen_fd = -1; }
     if (impl_->listen_fd_tls >= 0) { close(impl_->listen_fd_tls); impl_->listen_fd_tls = -1; }
     if (impl_->accept_thread.joinable())     impl_->accept_thread.join();
