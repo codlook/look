@@ -138,6 +138,12 @@ if cert:
     s = None
 else:
     check(caps == known | {"AUTH"}, "[SMTP submission] advertises AUTH", sorted(caps))
+    # Only PLAIN with the credentials on the command line works, so only PLAIN is announced.
+    r1 = socket.create_connection(("127.0.0.1", subport), timeout=5); rd(r1); r1.sendall(b"EHLO t\r\n"); e1 = rd(r1)
+    check("250-AUTH PLAIN\r\n" in e1, "[SMTP AUTH] only PLAIN is announced", e1)
+    x = one(r1, b"AUTH LOGIN\r\n")
+    check(x.startswith("504"), "[SMTP AUTH] LOGIN is refused as not supported", x)
+    r1.close()
     check(one(s, b"MAIL FROM:<>\r\n").startswith("530"), "[SMTP AUTH] MAIL before AUTH is refused")
     check(one(s, b"AUTH PLAIN " + base64.b64encode(b"\0u@localhost\0wrong") + b"\r\n").startswith("535"), "[SMTP AUTH] a wrong password is refused")
     check(one(s, b"AUTH PLAIN " + cred + b"\r\n").startswith("235"), "[SMTP AUTH] the right password is accepted")

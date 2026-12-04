@@ -88,6 +88,11 @@ which addresses exist; the error limit per connection slows that down but does n
 
 ## User Database (`mail_users`)
 
+The server supports one `AUTH` mechanism, `PLAIN`, with the credentials on the command line
+(`AUTH PLAIN <base64>`). `AUTH LOGIN` and other mechanisms are answered with `504`, and there is
+no `334` challenge: `AUTH PLAIN` without the credentials is refused, so a client has to send
+them with the command.
+
 When the `LOOK_SMTP_USER_DB` DSN is set, SMTP AUTH PLAIN checks credentials against the
 `mail_users` table, and recipients are looked up there.
 

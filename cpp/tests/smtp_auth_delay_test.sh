@@ -45,7 +45,7 @@ def timed(s, f, line):
 
 # AUTH without a password in it is not a guess
 s, f = open_()
-got = [timed(s, f, "AUTH LOGIN") for _ in range(4)]
+got = [timed(s, f, "AUTH PLAIN") for _ in range(4)]
 check("AUTH without a password is refused and not counted", all(r == "535" and t < 0.8 for r, t in got), got)
 
 got = []

@@ -1062,12 +1062,12 @@ struct SmtpServer::Impl {
         // BIOs, above). It was not advertised between 1.0.18 and this release: the implementation of that time never
         // replied after the handshake.
         if (ssl_ctx && !sess->tls_active) r += "250-STARTTLS\r\n";
-        // AUTH PLAIN/LOGIN only ENCODE the password with base64, they do not encrypt it. If there is a certificate AUTH
+        // AUTH PLAIN only ENCODES the password with base64, it does not encrypt it. If there is a certificate AUTH
         // is offered only inside TLS; if there is no certificate only to connections from the same machine (1.0.19):
         // the password does not travel in the clear over the network. The address comes from getpeername (on_accept), no header is trusted.
         if (sess->submission &&
             (sess->tls_active || (!ssl_ctx && smtp_is_loopback(sess->msg.remote_ip))))
-            r += "250-AUTH PLAIN LOGIN\r\n";
+            r += "250-AUTH PLAIN\r\n";
         r += "250 OK\r\n";
         sess->state = SmtpState::READY;
         send_reply(fd, sess, r);
@@ -1104,12 +1104,12 @@ struct SmtpServer::Impl {
             size_t mech_start = line.find(' ');
             std::string rest = (mech_start != std::string::npos)
                 ? line.substr(mech_start + 1) : "";
-            // rest = "PLAIN" or "PLAIN <b64>" or "LOGIN ..."
+            // rest = "PLAIN" or "PLAIN <b64>"
             size_t sp2 = rest.find(' ');
             std::string mech    = (sp2 != std::string::npos) ? rest.substr(0, sp2) : rest;
             std::string initial = (sp2 != std::string::npos) ? rest.substr(sp2 + 1) : "";
             for (char& c : mech) c = (char)std::toupper((unsigned char)c);
-            if (mech != "PLAIN" && mech != "LOGIN") {
+            if (mech != "PLAIN") {
                 return error_reply(fd, sess, "504 5.7.4 AUTH mechanism not supported\r\n");
             }
             // The check queries a database and derives a password hash: off the event loop. On the loop it
