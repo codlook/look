@@ -213,7 +213,7 @@ openssl req -x509 -newkey rsa:2048 -keyout mail.key -out mail.crt \
 | Line bomb | Command line limited by `LOOK_IMAP_MAX_LINE` |
 | Connection flood | `LOOK_IMAP_MAX_CONN` concurrent connection ceiling |
 | Slowloris | `SO_RCVTIMEO` idle timeout (`LOOK_IMAP_IDLE_TIMEOUT`) |
-| Brute force | Fixed delay after a failed LOGIN + error limit (closes the connection) |
+| Brute force | After 3 failed logins from an address (IPv6: its /64), every further LOGIN from it waits 1, 2, 4, 8, then at most 10 seconds before the password is checked (nobody is locked out; forgotten 15 minutes after the last failure) + a fixed delay after a failed LOGIN + error limit (closes the connection) |
 | Path traversal | mailbox name + user name + SMTP recipient — `..`/absolute path/control characters rejected at three layers + `weakly_canonical` check that the path stays inside the root |
 | Sequence stability | RFC 3501 — sequence numbers are fixed within a session; only EXPUNGE changes them (prevents deleting the wrong message) |
 | Constant-time comparison | pbkdf2 verification and the single-user fallback, against timing attacks |

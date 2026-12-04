@@ -1,6 +1,8 @@
 #include "look/smtp_server.h"
 #include "look/event_loop.h"
 #include "look/logger.h"
+#include "look/client_key.h"
+#include "look/login_delay.h"
 #include "look/smtp_parse.h"   // smtp_extract_addr + smtp_verb (exposes the seam — pure, fuzzed)
 #include "look/mysql_client.h"
 #include "look/host_port.h" // host[:port] + port parsing (Go net/url model)
@@ -8,6 +10,7 @@
 
 #include <sstream>
 #include <thread>
+#include <map>
 #include <mutex>
 #include <queue>
 #include <condition_variable>
@@ -519,6 +522,7 @@ struct SmtpSession {
     int         error_count = 0;
     bool        submission  = false; // connected on :587
     bool        auth_ok     = false; // AUTH PLAIN succeeded
+    std::string client_key;          // what password failures are counted under (look/client_key.h)
 
     // TLS — set after STARTTLS handshake completes
     SSL*        ssl      = nullptr;
@@ -680,6 +684,41 @@ private:
     }
 };
 
+// Runs a function at a later time on its own thread. The AUTH delay waits here: not on the event loop and not on
+// an AUTH thread, where a few waiting guessers would hold up everyone else's login.
+struct SmtpDelayQueue {
+    using Clock = std::chrono::steady_clock;
+    std::multimap<Clock::time_point, std::function<void()>> due;
+    std::mutex              mtx;
+    std::condition_variable cv;
+    std::thread             thread;
+    bool                    stop = false;
+
+    void start() { thread = std::thread([this] { run(); }); }
+    void shutdown() {
+        { std::lock_guard<std::mutex> lk(mtx); stop = true; due.clear(); }
+        cv.notify_all();
+        if (thread.joinable()) thread.join();
+    }
+    void after(int seconds, std::function<void()> fn) {
+        { std::lock_guard<std::mutex> lk(mtx); due.emplace(Clock::now() + std::chrono::seconds(seconds), std::move(fn)); }
+        cv.notify_all();
+    }
+    void run() {
+        std::unique_lock<std::mutex> lk(mtx);
+        while (!stop) {
+            if (due.empty()) { cv.wait(lk); continue; }
+            const auto when = due.begin()->first;
+            if (Clock::now() < when) { cv.wait_until(lk, when); continue; }
+            auto fn = std::move(due.begin()->second);
+            due.erase(due.begin());
+            lk.unlock();
+            fn();
+            lk.lock();
+        }
+    }
+};
+
 // Is the connection from the same machine? remote_ip comes from getpeername; an IPv4-mapped IPv6
 // (::ffff:127.0.0.1) has been converted to IPv4 there. 127.0.0.0/8 and ::1.
 static bool smtp_is_loopback(const std::string& ip) {
@@ -718,6 +757,8 @@ struct SmtpServer::Impl {
     SmtpWorkerPool             pool;      // delivery
     SmtpWorkerPool             lookups;   // recipient checks (database), apart from delivery
     SmtpWorkerPool             auths;     // AUTH password checks, apart from both: anyone can ask for one
+    SmtpDelayQueue             delays;    // attempts from an address that has failed too often wait here
+    look::LoginDelay           login_delay;
     SmtpHandler                handler;
     std::atomic<int>           conn_count{0};
     SSL_CTX*                   ssl_ctx = nullptr; // null = TLS not configured
@@ -777,6 +818,7 @@ struct SmtpServer::Impl {
     void on_accept(int fd, bool submission) {
         // Extract remote IP via getpeername
         std::string remote_ip = "unknown";
+        std::string key;      // the address password failures are counted under
         {
             struct sockaddr_storage sa{};
             socklen_t salen = sizeof(sa);
@@ -792,6 +834,7 @@ struct SmtpServer::Impl {
                     inet_ntop(AF_INET, &((struct sockaddr_in*)&sa)->sin_addr, buf, sizeof(buf));
                 }
                 remote_ip = buf;
+                key = look::client_key(sa);
             }
         }
 
@@ -823,6 +866,7 @@ struct SmtpServer::Impl {
         sess->state         = SmtpState::GREETING;
         sess->submission    = submission;
         sess->msg.remote_ip = remote_ip;
+        sess->client_key    = key.empty() ? remote_ip : key;
         sessions[fd]        = sess;
 
         // Slowloris protection: put the connection under idle-timeout tracking. SO_RCVTIMEO does not work on a non-blocking
@@ -1040,9 +1084,12 @@ struct SmtpServer::Impl {
             // The check queries a database and derives a password hash: off the event loop. On the loop it
             // held up every other connection for as long as it took. No further line of this session is
             // processed until the reply is out.
-            auths.enqueue_raw([this, fd, sess, initial] {
+            // A failed password makes later attempts from the same address wait (look/login_delay.h). Without an
+            // initial response no password was sent: refused as before, and not counted.
+            auto check = [this, fd, sess, initial] {
                 if (sess->closed) return;
                 const bool ok = smtp_validate_auth(initial);
+                if (!ok && !initial.empty()) login_delay.failed(sess->client_key);
                 loop->post([this, fd, sess, ok] {
                     if (sess->closed) return;
                     if (ok) {
@@ -1053,7 +1100,10 @@ struct SmtpServer::Impl {
                         error_reply(fd, sess, "535 5.7.8 Authentication credentials invalid\r\n");
                     }
                 });
-            });
+            };
+            const int wait = initial.empty() ? 0 : login_delay.seconds(sess->client_key);
+            if (wait == 0) auths.enqueue_raw(check);
+            else delays.after(wait, [this, check] { auths.enqueue_raw(check); });
             return false;
         }
         if (verb == "MAIL") {
@@ -1347,6 +1397,7 @@ SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
     impl_->pool.start(workers);
     impl_->lookups.start(2);
     impl_->auths.start(2);
+    impl_->delays.start();
 
     auto bind_port = [&](int port, bool submission) {
         if (port <= 0) return;
@@ -1372,6 +1423,7 @@ SmtpServer::SmtpServer(int port_smtp, int port_sub, int port_smtps,
 }
 
 SmtpServer::~SmtpServer() {
+    impl_->delays.shutdown();
     impl_->auths.shutdown();
     impl_->lookups.shutdown();
     impl_->pool.shutdown();

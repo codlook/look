@@ -1406,6 +1406,8 @@ jobs:
           bash tests/smtp_pipelining_test.sh build/lk-fcgi 7841
           # a pending AUTH (slow database) does not hold up other connections
           bash tests/smtp_auth_stall_test.sh build/lk-fcgi 7900
+          # password guessing is slowed per address (growing delay), nobody is locked out
+          bash tests/smtp_auth_delay_test.sh build/lk-fcgi 7910
           bash tests/mail_capabilities_test.sh build/lk-fcgi 7860
           # TLS 1.3: the first command right behind the client's Finished must not replace the session
           # tickets still waiting to be written (a "bad record mac", the session dropped)

@@ -13,6 +13,7 @@
 
 #include "look/imap_server.h"
 #include "look/client_key.h"
+#include "look/login_delay.h"
 #if !defined(_WIN32)
 #include <poll.h>
 #endif
@@ -125,40 +126,7 @@ struct ImapServer::Impl {
     std::unordered_map<int, Unauth>      unauth;          // by descriptor
     std::unordered_map<std::string, int> unauth_per_ip;
     std::thread                          watch_thread;
-    // Password guessing is slowed per ADDRESS, never blocked (a block would let anyone lock an office out from its own
-    // shared address). After 3 failed logins from an address, every further LOGIN from it waits 1, 2, 4, 8, then at most
-    // 10 seconds BEFORE the password is checked (right or wrong: a delay after the answer could be skipped by hanging
-    // up). The count is forgotten 15 minutes after the last failure; a success does not clear it (one known account
-    // would reset it at will). Before: 10 connections of 5 attempts each tried 1,200 passwords a minute.
-    struct Fails { int n = 0; std::chrono::steady_clock::time_point last; };
-    std::unordered_map<std::string, Fails> fails;                 // under wait_mtx
-    static constexpr int    FAILS_FREE = 3;
-    static constexpr size_t FAILS_TRACKED = 10000;
-    static bool fails_old(const Fails& f, std::chrono::steady_clock::time_point now) {
-        return now - f.last >= std::chrono::minutes(15);
-    }
-    int login_delay_secs(const std::string& ip) {
-        std::lock_guard<std::mutex> lk(wait_mtx);
-        auto it = fails.find(ip);
-        if (it == fails.end()) return 0;
-        if (fails_old(it->second, std::chrono::steady_clock::now())) { fails.erase(it); return 0; }
-        const int over = it->second.n - FAILS_FREE;
-        if (over < 0) return 0;
-        return over >= 4 ? 10 : (1 << over);
-    }
-    void login_failed(const std::string& ip) {
-        std::lock_guard<std::mutex> lk(wait_mtx);
-        const auto now = std::chrono::steady_clock::now();
-        if (fails.size() >= FAILS_TRACKED && !fails.count(ip)) {
-            for (auto it = fails.begin(); it != fails.end(); )
-                it = fails_old(it->second, now) ? fails.erase(it) : std::next(it);
-            if (fails.size() >= FAILS_TRACKED) return;          // bounded memory; the per-connection limits still apply
-        }
-        Fails& f = fails[ip];
-        if (f.n > 0 && fails_old(f, now)) f.n = 0;
-        ++f.n;
-        f.last = now;
-    }
+    look::LoginDelay                     login_delay;     // slows password guessing, see look/login_delay.h
     // the wait itself, on the session's own thread; it ends early when the server stops
     void wait_secs(int secs) {
         for (int i = 0; i < secs * 5 && running.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -771,7 +739,7 @@ struct ImapServer::Impl {
                 }
                 std::string user, pass;
                 imap_split_two(args, user, pass);
-                wait_secs(login_delay_secs(peer_ip));
+                wait_secs(login_delay.seconds(peer_ip));
                 ImapAuthResult r = auth ? auth(user, pass) : ImapAuthResult{};
                 if (r.ok) {
                     authenticated = true;
@@ -780,7 +748,7 @@ struct ImapServer::Impl {
                     send_all(fd, tag + " OK LOGIN successful\r\n");
                 } else {
                     // Brute-force slowdown — fixed delay on a failed attempt (and the growing one above)
-                    login_failed(peer_ip);
+                    login_delay.failed(peer_ip);
                     std::this_thread::sleep_for(std::chrono::milliseconds(imap_auth_delay_ms()));
                     send_all(fd, tag + " NO LOGIN failed\r\n");
                     if (++errors >= imap_max_errors()) break;

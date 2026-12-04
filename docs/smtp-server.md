@@ -136,6 +136,7 @@ route("POST", "/admin/mail-user-add", function() {
 | Defined users only | A name that is not a mail user → `550 5.1.1 No such user here`; user database unreachable → `451 4.3.0` |
 | No sender checks | Incoming messages are not checked with SPF or DKIM (and no DNS query is made for them); put a filtering relay in front if you accept mail from the open internet |
 | PBKDF2-HMAC-SHA256 | AUTH passwords in `pbkdf2$sha256$100000$...` format — compatible with `auth::hash()` |
+| Password guessing | After 3 failed `AUTH` attempts from an address (IPv6: its /64), every further `AUTH` from it waits 1, 2, 4, 8, then at most 10 seconds before the password is checked. Nobody is locked out; the count is forgotten 15 minutes after the last failure. `AUTH` is also limited by the errors-per-connection and connections-per-IP limits |
 | Per-IP connection limit | More than `LOOK_SMTP_MAX_CONNS_IP` connections from one IP → `421 4.3.2 Too many connections from your IP` |
 | Slowloris | Silent connections are closed after `LOOK_SMTP_IDLE_TIMEOUT` seconds; a single line is capped at 64 KB (`500 5.5.2 Line too long`) |
 
