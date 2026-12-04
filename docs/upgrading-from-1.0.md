@@ -810,6 +810,12 @@ a warning at start says so. If you collected mail for arbitrary addresses, defin
 are no aliases or catch-all. Mail already in other directories under `LOOK_MAIL_DIR` stays there.
 A message is now stored under the address as the user is defined, not as the sender typed it.
 
+### A mailbox of the SMTP server holds at most 1 GB
+
+The embedded SMTP server now answers `552 5.2.2 Mailbox full` for a mailbox that has reached
+`LOOK_MAIL_QUOTA_MB` megabytes (default `1024`). A mailbox that is already larger gets no new mail
+after the upgrade: raise the limit, or set `0` for none, before upgrading.
+
 ### `mail::send` with `SMTP_TLS=none` sends a login only to a loopback server — was any server
 
 In 1.0.x, `SMTP_TLS=none` with `SMTP_USER` set sent the user name and password in clear text to

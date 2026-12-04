@@ -4101,6 +4101,7 @@ DoS-protection parameters for the embedded SMTP server (runs inside `--mode http
 | `LOOK_SMTP_MAX_RCPT` | 100 | Maximum recipients per message |
 | `LOOK_SMTP_MAX_ERRORS` | 5 | Maximum errors per connection — dropped when exceeded |
 | `LOOK_SMTP_MAX_CONNS_IP` | 10 | Maximum concurrent connections per IP |
+| `LOOK_MAIL_QUOTA_MB` | 1024 | Size a mailbox may reach, in megabytes — a full one gets `552`; `0` = no limit |
 | `LOOK_SMTP_BANNER` | localhost | Hostname shown in the SMTP greeting banner |
 
 ### IMAP Server — Serve Incoming Mail (IMAP4rev1)
@@ -4199,7 +4200,7 @@ LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb
 
 The embedded SMTP server accepts recipients only in `LOOK_SMTP_LOCAL_DOMAINS`. Any other recipient is refused with `550` at `RCPT TO` — for a logged-in user too, because nothing would send the message.
 
-Within those domains it takes mail only for **defined users**: an `active=1` address in `mail_users` (`LOOK_MAIL_USER_DB`, else `LOOK_SMTP_USER_DB`), or without a database the address in `LOOK_MAIL_USER`. Any other name gets `550 5.1.1` (`451` while the database cannot be reached). With no user defined nothing is received, and the server says so at start. There are no aliases or catch-all, and no size limit on mailboxes: give the mail directory its own filesystem or a quota.
+Within those domains it takes mail only for **defined users**: an `active=1` address in `mail_users` (`LOOK_MAIL_USER_DB`, else `LOOK_SMTP_USER_DB`), or without a database the address in `LOOK_MAIL_USER`. Any other name gets `550 5.1.1` (`451` while the database cannot be reached). With no user defined nothing is received, and the server says so at start. There are no aliases or catch-all. A mailbox holds up to `LOOK_MAIL_QUOTA_MB` (default 1 GB) and can go over by one message at most; the mail directory as a whole has no limit. After 3 failed `AUTH` attempts from an address, further ones wait 1, 2, 4, 8, then at most 10 seconds; nobody is locked out.
 
 ## Embedded Mail Server — SMTP + IMAP
 

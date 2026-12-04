@@ -4041,6 +4041,7 @@ jobs::run(5000)</code></pre>
     <tr><td><code>LOOK_SMTP_MAX_RCPT</code></td><td>100</td><td>Maximum recipients per message</td></tr>
     <tr><td><code>LOOK_SMTP_MAX_ERRORS</code></td><td>5</td><td>Maximum errors per connection — dropped when exceeded</td></tr>
     <tr><td><code>LOOK_SMTP_MAX_CONNS_IP</code></td><td>10</td><td>Maximum concurrent connections per IP</td></tr>
+    <tr><td><code>LOOK_MAIL_QUOTA_MB</code></td><td>1024</td><td>Size a mailbox may reach, in megabytes — a full one gets <code>552</code>; <code>0</code> = no limit</td></tr>
     <tr><td><code>LOOK_SMTP_BANNER</code></td><td>localhost</td><td>Hostname shown in the SMTP greeting banner</td></tr>
   </table>
 
@@ -4143,7 +4144,7 @@ LOOK_SMTP_USER_DB=mysql://user:pass@127.0.0.1/mydb
 
   <h3>No Relaying</h3>
   <p>The embedded SMTP server accepts recipients only in <code>LOOK_SMTP_LOCAL_DOMAINS</code>. Any other recipient is refused with <code>550</code> at <code>RCPT TO</code> — for a logged-in user too, because nothing would send the message.</p>
-  <p>Within those domains it takes mail only for <strong>defined users</strong>: an <code>active=1</code> address in <code>mail_users</code> (<code>LOOK_MAIL_USER_DB</code>, else <code>LOOK_SMTP_USER_DB</code>), or without a database the address in <code>LOOK_MAIL_USER</code>. Any other name gets <code>550 5.1.1</code> (<code>451</code> while the database cannot be reached). With no user defined nothing is received, and the server says so at start. There are no aliases or catch-all, and no size limit on mailboxes: give the mail directory its own filesystem or a quota.</p>
+  <p>Within those domains it takes mail only for <strong>defined users</strong>: an <code>active=1</code> address in <code>mail_users</code> (<code>LOOK_MAIL_USER_DB</code>, else <code>LOOK_SMTP_USER_DB</code>), or without a database the address in <code>LOOK_MAIL_USER</code>. Any other name gets <code>550 5.1.1</code> (<code>451</code> while the database cannot be reached). With no user defined nothing is received, and the server says so at start. There are no aliases or catch-all. A mailbox holds up to <code>LOOK_MAIL_QUOTA_MB</code> (default 1 GB) and can go over by one message at most; the mail directory as a whole has no limit. After 3 failed <code>AUTH</code> attempts from an address, further ones wait 1, 2, 4, 8, then at most 10 seconds; nobody is locked out.</p>
 </section>
 
 <section id="mail-sunucu">

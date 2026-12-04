@@ -16,9 +16,8 @@ are not part of the Windows build).
 - **Only defined users.** A recipient must be a [mail user](#mail-users) at a local domain; any
   other name gets `550 5.1.1 No such user here`. With no user defined, or no local domain, nothing
   is received, and the server says so at start.
-- **No size limit on mailboxes.** One message is limited (`LOOK_SMTP_MAX_MSG_SIZE`), but neither a
-  mailbox nor the mail directory as a whole. Put `LOOK_MAIL_DIR` on its own filesystem or give it a
-  quota.
+- **A mailbox has a size limit**, 1 GB unless `LOOK_MAIL_QUOTA_MB` says otherwise: see
+  [Mailbox size limit](#mailbox-size-limit). The mail directory as a whole has none.
 - **`From` is not verified.** Neither the `From:` header nor the envelope sender (`MAIL FROM`) of a
   received message is checked, and a logged-in user may put any address there. Do not use them for
   authorization decisions.
@@ -61,6 +60,7 @@ lk-fcgi --mode http --port 7400 --workers 4
 | `LOOK_SMTP_AUTH_DISABLED` | — | `true` refuses every AUTH attempt. |
 | `LOOK_SMTP_BANNER` | `localhost` | Host name in the `220` greeting and the EHLO reply |
 | `LOOK_MAIL_DIR` | `/var/mail/look` | Maildir delivery directory |
+| `LOOK_MAIL_QUOTA_MB` | `1024` | Size a mailbox may reach, in megabytes; `0` = no limit |
 | `LOOK_SMTP_MAX_CONN` | 1000 | Maximum concurrent connections |
 | `LOOK_SMTP_MAX_CONNS_IP` | 10 | Maximum concurrent connections per IP address |
 | `LOOK_SMTP_MAX_MSG_SIZE` | 26214400 | Maximum message size (25 MB) |
@@ -139,6 +139,24 @@ route("POST", "/admin/mail-user-add", function() {
 | Password guessing | After 3 failed `AUTH` attempts from an address (IPv6: its /64), every further `AUTH` from it waits 1, 2, 4, 8, then at most 10 seconds before the password is checked. Nobody is locked out; the count is forgotten 15 minutes after the last failure. `AUTH` is also limited by the errors-per-connection and connections-per-IP limits |
 | Per-IP connection limit | More than `LOOK_SMTP_MAX_CONNS_IP` connections from one IP → `421 4.3.2 Too many connections from your IP` |
 | Slowloris | Silent connections are closed after `LOOK_SMTP_IDLE_TIMEOUT` seconds; a single line is capped at 64 KB (`500 5.5.2 Line too long`) |
+
+---
+
+## Mailbox size limit
+
+The SMTP server takes no more mail for a mailbox that has reached `LOOK_MAIL_QUOTA_MB` megabytes
+(default `1024`; `0` = no limit). The size is that of all files under `LOOK_MAIL_DIR/<recipient>/`.
+
+- A full mailbox gets `552 5.2.2 Mailbox full` at `RCPT TO`. If it fills up between `RCPT TO` and the
+  end of the message, the message gets `552`; when only some of its recipients are full, it gets
+  `452 4.2.2` so that the sender retries, and the retry refuses just the full ones.
+- The limit is checked before a message is stored, so a mailbox can end up over it by one message at
+  most (`LOOK_SMTP_MAX_MSG_SIZE`), however many senders deliver at once.
+- A measured size is kept for 30 seconds: room freed by deleting mail is used after at most that long.
+- It limits what arrives by SMTP. What a logged-in user adds through IMAP, and what a program writes
+  with `mail::deliver_maildir`, is counted but not refused.
+- It is per mailbox. To limit the mail directory as a whole, put `LOOK_MAIL_DIR` on its own filesystem
+  or give it a filesystem quota.
 
 ---
 

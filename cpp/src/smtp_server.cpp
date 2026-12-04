@@ -3,6 +3,7 @@
 #include "look/logger.h"
 #include "look/client_key.h"
 #include "look/login_delay.h"
+#include "look/mail_quota.h"
 #include "look/smtp_parse.h"   // smtp_extract_addr + smtp_verb (exposes the seam — pure, fuzzed)
 #include "look/mysql_client.h"
 #include "look/host_port.h" // host[:port] + port parsing (Go net/url model)
@@ -81,6 +82,21 @@ static int smtp_max_rcpt() {
         return 100;
     }();
     return v;
+}
+// The size a mailbox may reach (look/mail_quota.h): LOOK_MAIL_QUOTA_MB, default 1024, 0 = no limit.
+static uint64_t smtp_mail_quota() {
+    const uint64_t def = 1024;
+    const char* e = std::getenv("LOOK_MAIL_QUOTA_MB");
+    if (!e || !*e) return def << 20;
+    const std::string v = e;
+    if (v.size() <= 9 && v.find_first_not_of("0123456789") == std::string::npos) return (uint64_t)std::stoull(v) << 20;
+    Logger::instance().log(LogLevel::LOG_WARN, "smtp", "LOOK_MAIL_QUOTA_MB=\"" + v +
+        "\" is not a number of megabytes; the default of 1024 applies");
+    return def << 20;
+}
+static std::string smtp_mail_dir() {
+    const char* e = std::getenv("LOOK_MAIL_DIR");
+    return (e && *e) ? e : "/var/mail/look";
 }
 static int smtp_max_errors() {
     static int v = []() {
@@ -601,6 +617,7 @@ struct WorkItem {
     EventLoop*  loop;
     std::shared_ptr<SmtpSession> session;
     std::function<void()> resume;   // on the event-loop thread: go back to lines waiting in the buffer
+    MailQuota*  quota = nullptr;
 };
 
 struct SmtpWorkerPool {
@@ -657,16 +674,28 @@ private:
                 item = std::move(queue.front());
                 queue.pop();
             }
-            bool ok = false;
-            try { ok = item.handler(item.msg); }
-            catch (const std::exception& e) {
-                Logger::instance().log(LogLevel::LOG_ERROR, "smtp",
-                    std::string("handler exception: ") + e.what());
+            // A mailbox may have filled up since RCPT TO. One reply covers the whole message: if only some
+            // recipients are full the answer is temporary, and on the retry RCPT TO refuses just those.
+            const uint64_t size = item.msg.data.size();
+            const auto room = item.quota ? item.quota->reserve(item.msg.rcpt_to, size) : MailQuota::Room::OK;
+            std::string reply;
+            if (room == MailQuota::Room::ALL_FULL) {
+                reply = "552 5.2.2 Mailbox full\r\n";
+            } else if (room == MailQuota::Room::SOME_FULL) {
+                reply = "452 4.2.2 A recipient's mailbox is full, try again later\r\n";
+            } else {
+                bool ok = false;
+                try { ok = item.handler(item.msg); }
+                catch (const std::exception& e) {
+                    Logger::instance().log(LogLevel::LOG_ERROR, "smtp",
+                        std::string("handler exception: ") + e.what());
+                }
+                if (item.quota) item.quota->done(item.msg.rcpt_to, size);
+                reply = ok
+                    ? "250 2.6.0 Message accepted\r\n"
+                    : "550 5.7.1 Message rejected by policy\r\n";
             }
             // Reply on event loop thread
-            std::string reply = ok
-                ? "250 2.6.0 Message accepted\r\n"
-                : "550 5.7.1 Message rejected by policy\r\n";
             item.loop->post([loop = item.loop, fd = item.fd, reply, session = item.session,
                              resume = std::move(item.resume)]() mutable {
                 // If the client dropped while the worker was busy (SPF DNS can take ~10 s)
@@ -759,6 +788,7 @@ struct SmtpServer::Impl {
     SmtpWorkerPool             auths;     // AUTH password checks, apart from both: anyone can ask for one
     SmtpDelayQueue             delays;    // attempts from an address that has failed too often wait here
     look::LoginDelay           login_delay;
+    MailQuota                  quota{smtp_mail_dir(), smtp_mail_quota()};
     SmtpHandler                handler;
     std::atomic<int>           conn_count{0};
     SSL_CTX*                   ssl_ctx = nullptr; // null = TLS not configured
@@ -1261,9 +1291,12 @@ struct SmtpServer::Impl {
             if (sess->closed) return;
             std::string name;
             const SmtpRcpt found = smtp_find_recipient(addr, name);
-            loop->post([this, fd, sess, found, name] {
+            const bool full = found == SmtpRcpt::FOUND && quota.full(name);
+            loop->post([this, fd, sess, found, name, full] {
                 if (sess->closed) return;
-                if (found == SmtpRcpt::FOUND) {
+                if (full) {
+                    error_reply(fd, sess, "552 5.2.2 Mailbox full\r\n");
+                } else if (found == SmtpRcpt::FOUND) {
                     sess->msg.rcpt_to.push_back(name);
                     sess->state = SmtpState::RCPT_TO;
                     send_reply(fd, sess, "250 2.1.5 OK\r\n");
@@ -1325,6 +1358,7 @@ struct SmtpServer::Impl {
             item.handler = handler;
             item.loop    = loop.get();
             item.session = sess;
+            item.quota   = &quota;
             item.resume  = [this, fd, sess]() { resume(fd, sess); };
             pool.enqueue(std::move(item));
             return false;

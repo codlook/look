@@ -1401,6 +1401,8 @@ jobs:
           bash tests/smtp_test.sh build/lk-fcgi 7826
           # mail is accepted only for defined users (550), a database that cannot be asked answers 451
           bash tests/smtp_recipient_test.sh build/lk-fcgi 7890
+          # a full mailbox is refused (552), also when many sessions deliver at once
+          bash tests/smtp_quota_test.sh build/lk-fcgi 7940
           bash tests/smtp_slowloris_test.sh build/lk-fcgi 7830
           bash tests/smtp_late_reply_test.sh build/lk-fcgi 7834
           bash tests/smtp_pipelining_test.sh build/lk-fcgi 7841
