@@ -107,6 +107,40 @@ echo "== 5) valid_svc: path-injection svc'yi REDDET, meşru svc'yi KABUL ==\n";
 check_reject($SVC_RE, $bad_svcs, "svc");
 check_accept($SVC_RE, $good_svcs, "svc");
 
+echo "== document roots come from Plesk, not from the domain name ==\n";
+// A stand-in for the SDK class: an own directory, a directory under the parent, a changed root, no hosting.
+class pm_Domain {
+    const ROOTS = [
+        'app.example.com'    => '/var/www/vhosts/app.example.com/httpdocs',
+        'sub.example.com'    => '/var/www/vhosts/example.com/sub.example.com',
+        'example.com'        => '/var/www/vhosts/example.com/httpdocs/public/',
+        'outside.example'    => '/srv/www/outside',
+    ];
+    private function __construct(private string $name) {}
+    static function getByName($n) {
+        if (!isset(self::ROOTS[$n])) throw new RuntimeException("no hosting for $n");
+        return new self($n);
+    }
+    function getDocumentRoot() { return self::ROOTS[$this->name]; }
+}
+if (!preg_match('/^function plesk_docroots\(.*?^}$/ms', str_replace("\r", '', $code), $m)) {
+    fl("plesk_docroots() was not found in index.php");
+} else {
+    eval($m[0]);
+    $got = plesk_docroots(['app.example.com', 'sub.example.com', 'example.com', 'outside.example', 'nohosting.example']);
+    $want = [
+        'app.example.com' => '/var/www/vhosts/app.example.com/httpdocs',
+        'sub.example.com' => '/var/www/vhosts/example.com/sub.example.com',
+        'example.com'     => '/var/www/vhosts/example.com/httpdocs/public',
+    ];
+    $got === $want ? pass("each domain gets the root Plesk records; none outside vhosts or without hosting")
+                   : fl("plesk_docroots: " . var_export($got, true));
+}
+$view = file_get_contents(__DIR__ . '/../../platforms/plesk/htdocs/phtml/index.phtml');
+(str_contains($view, 'lkDocroots[d]') && !preg_match('#/var/www/vhosts/\$\{#', $view))
+    ? pass("the form fills the script path from the recorded root")
+    : fl("the form still builds the path from the domain name");
+
 /* --- POSITIVE CONTROL: if the source were weakened (permissive regex) the injection would pass --- */
 echo "== 6) POZİTİF KONTROL: naif regex privesc payload'ını KABUL eder (test ayırt edici) ==\n";
 $naive = '/.+/';

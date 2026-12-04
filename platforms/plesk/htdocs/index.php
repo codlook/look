@@ -151,6 +151,22 @@ function get_plesk_domains(): array {
     $lines = array_filter(array_map('trim', explode("\n", $out)));
     return array_values($lines) ?: ['example.com'];
 }
+// The document root Plesk records for each domain. It cannot be derived from the name: a subdomain
+// can live under its parent (vhosts/example.com/app.example.com) or have a directory of its own
+// (vhosts/app.example.com/httpdocs), and the root can be changed in the hosting settings.
+// A domain without hosting has no entry.
+function plesk_docroots(array $names): array {
+    $roots = [];
+    foreach ($names as $name) {
+        try {
+            $root = (string)pm_Domain::getByName($name)->getDocumentRoot();
+        } catch (Throwable $e) {
+            continue;
+        }
+        if (strpos($root, '/var/www/vhosts/') === 0) $roots[$name] = rtrim($root, '/');
+    }
+    return $roots;
+}
 function look_version(): string {
     // "LOOK 1.0.0 (linux/amd64)" -> "1.0.0" (phtml already adds the "LOOK " prefix)
     $raw = trim(shell_exec(LOOK_OPT . '/lk --version 2>/dev/null | head -1') ?? '');
@@ -255,8 +271,14 @@ if ($action !== '') {
         if (!preg_match('/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i', $domain)) {
             echo json_encode(['ok'=>false,'error'=>'Invalid domain']); exit;
         }
-        if ($script !== '' &&
-            (!preg_match('#^/var/www/vhosts/[A-Za-z0-9._/-]+\.lk$#', $script) || str_contains($script, '..'))) {
+        if ($script === '') {
+            $root = plesk_docroots([$domain])[$domain] ?? '';
+            if ($root === '') {
+                echo json_encode(['ok'=>false,'error'=>'Plesk has no document root for this domain; enter the script path']); exit;
+            }
+            $script = "$root/index.lk";
+        }
+        if (!preg_match('#^/var/www/vhosts/[A-Za-z0-9._/-]+\.lk$#', $script) || str_contains($script, '..')) {
             echo json_encode(['ok'=>false,'error'=>'Invalid script path']); exit;
         }
         // Environment file (optional): enable.sh also checks that it is inside the domain's document root
@@ -264,12 +286,6 @@ if ($action !== '') {
         if ($env !== '' &&
             (!preg_match('#^/var/www/vhosts/[A-Za-z0-9._/-]+$#', $env) || str_contains($env, '..'))) {
             echo json_encode(['ok'=>false,'error'=>'Invalid env file path']); exit;
-        }
-        if (!$script) {
-            $parent = implode('.', array_slice(explode('.', $domain), 1));
-            $script = is_dir("/var/www/vhosts/$parent/$domain")
-                ? "/var/www/vhosts/$parent/$domain/index.lk"
-                : "/var/www/vhosts/$domain/httpdocs/index.lk";
         }
         $svc    = 'look-' . preg_replace('/[^a-z0-9]/', '-', strtolower($domain));
         $result = ctl(enable_args(compact('domain','script','workers','mode','port','env','memory')));
@@ -372,6 +388,7 @@ if ($action !== '') {
 // so only a page load reaches here.
 $domains       = load_domains();
 $plesk_domains = get_plesk_domains();
+$docroots      = plesk_docroots($plesk_domains);
 $look_ver      = look_version();
 $bin_ok        = file_exists(LOOK_BIN) || is_link(LOOK_BIN);
 $stats         = system_stats();

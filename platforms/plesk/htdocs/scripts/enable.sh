@@ -113,7 +113,8 @@ elif [ -d "/var/www/vhosts/$DOMAIN/httpdocs" ]; then
 fi
 # Fallback: Plesk API (only if the fs path does not match — rare)
 if [ -z "$DOC_ROOT" ] && command -v plesk &>/dev/null; then
-    DOC_ROOT=$(plesk bin site --info "$DOMAIN" 2>/dev/null | grep -i 'document root\|www_root\|httpdocs' | head -1 | awk '{print $NF}')
+    # The line is "--WWW-Root--: <path>". A looser match also took "Disk space used by httpdocs: 12.2 MB".
+    DOC_ROOT=$(plesk bin site --info "$DOMAIN" 2>/dev/null | sed -n 's/^--WWW-Root--:[[:space:]]*//p' | head -1)
 fi
 if [ -z "$DOC_ROOT" ] || [ ! -d "$DOC_ROOT" ]; then
     DOC_ROOT=$(dirname "$SCRIPT")

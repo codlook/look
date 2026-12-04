@@ -654,9 +654,10 @@ async function lkPollStats(){
 lkPollStats(); setInterval(lkPollStats,4000);
 
 // ── Add form ──────────────────────────────────────────────────────────────────
+const lkDocroots=<?= json_encode((object)($docroots ?? []), JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?: '{}' ?>;
 function lkDomChange(){
-  const d=document.getElementById('lkFdom').value, p=d.split('.').slice(1).join('.');
-  document.getElementById('lkFscript').value=`/var/www/vhosts/${p}/${d}/index.lk`;
+  const d=document.getElementById('lkFdom').value, r=lkDocroots[d];
+  document.getElementById('lkFscript').value=r?r+'/index.lk':'';
   lkApi({action:'next_port'}).then(r=>{document.getElementById('lkFport').value=r.port;});
 }
 function lkScrollAdd(){document.getElementById('lkAddBox').scrollIntoView({behavior:'smooth'});document.getElementById('lkFdom').focus();}
