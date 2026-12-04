@@ -21,7 +21,9 @@ sleep 0.5
 
 cat > "$TMP/c.py" <<'PY'
 import base64, socket, sys, threading, time
-port = int(sys.argv[1])
+port, pid = int(sys.argv[1]), sys.argv[2]
+def rss():
+    return int([l for l in open("/proc/%s/status" % pid) if l.startswith("VmRSS")][0].split()[1]) // 1024
 fail = 0
 def check(name, ok, got):
     global fail
@@ -78,15 +80,25 @@ check("the right password still gets in, after the longest wait", r == "235" and
 r = say(s, f, "MAIL FROM:<u@localhost>")
 check("and the session goes on", r == "250", r)
 
-# a client that leaves while waiting
-s, f = open_(); s.sendall((auth("gone") + "\r\n").encode()); s.close()
-o, of = open_("127.0.0.2")
-check("a client that hangs up while waiting does no harm", say(o, of, "NOOP") == "250", "no reply")
+# A client that leaves while waiting. The server closes its descriptor and the next connection gets the same
+# number: when the abandoned attempt comes due, its reply must not reach that new connection.
+s, f = open_(); s.sendall((auth("gone") + "\r\n").encode()); time.sleep(0.3); f.close(); s.close()
+time.sleep(0.5)
+later = [open_("127.0.0.2") for _ in range(4)]
+time.sleep(11)                           # the abandoned attempt came due while these were open
+got = [say(s_, f_, "NOOP") for s_, f_ in later]
+check("an abandoned attempt is not answered to a later connection", got == ["250"] * 4, got)
+
+# Many such clients: what they sent is not kept in memory while their attempts wait.
+before = rss()
+for i in range(2000):
+    s, f = open_(); s.sendall((auth("p" * 45000) + "\r\n").encode()); f.close(); s.close()
+grew = rss() - before
+check("2000 abandoned attempts do not pile up in memory (under 50 MB)", grew < 50, "%d MB" % grew)
 sys.exit(fail)
 PY
 
-timeout 120 python3 "$TMP/c.py" $((BASE + 2)); rc=$?
-sleep 11   # the abandoned attempt comes due
+timeout 120 python3 "$TMP/c.py" $((BASE + 2)) "$pid"; rc=$?
 kill -0 "$pid" 2>/dev/null || { echo "  FAIL the server died"; rc=1; }
 [ $rc = 0 ] && echo "PASS: SMTP AUTH guessing is slowed per address" || echo "FAIL: SMTP AUTH delay"
 exit $rc

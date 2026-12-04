@@ -539,6 +539,7 @@ struct SmtpSession {
     bool        submission  = false; // connected on :587
     bool        auth_ok     = false; // AUTH PLAIN succeeded
     std::string client_key;          // what password failures are counted under (look/client_key.h)
+    std::string auth_initial;        // the AUTH response being checked; here so that it goes with the session
 
     // TLS — set after STARTTLS handshake completes
     SSL*        ssl      = nullptr;
@@ -1116,8 +1117,13 @@ struct SmtpServer::Impl {
             // processed until the reply is out.
             // A failed password makes later attempts from the same address wait (look/login_delay.h). Without an
             // initial response no password was sent: refused as before, and not counted.
-            auto check = [this, fd, sess, initial] {
-                if (sess->closed) return;
+            // What waits holds no reference to the session: a client that hangs up while its attempt is delayed
+            // leaves only this small entry behind, not its buffers and password line.
+            sess->auth_initial = initial;
+            auto check = [this, fd, waiting = std::weak_ptr<SmtpSession>(sess)] {
+                const auto sess = waiting.lock();
+                if (!sess || sess->closed) return;
+                const std::string initial = std::move(sess->auth_initial);
                 const bool ok = smtp_validate_auth(initial);
                 if (!ok && !initial.empty()) login_delay.failed(sess->client_key);
                 loop->post([this, fd, sess, ok] {
