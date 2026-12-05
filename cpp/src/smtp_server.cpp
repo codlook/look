@@ -976,10 +976,29 @@ struct SmtpServer::Impl {
         // (ample for legitimate long headers/base64 lines; the RFC minimum is 1000 octets).
         static constexpr size_t SMTP_LINE_MAX = 64 * 1024;
 
+        // Adversarial round 1, finding mail-2: erasing the front of sess->buf ONCE PER LINE shifts
+        // the whole remaining buffer down every time — O(buffer size) per line, so a backlog of many
+        // short lines (e.g. during DATA) costs O(lines * buffer size), not O(buffer size). Consume
+        // with a read-only cursor instead and erase the processed prefix ONCE, however many lines
+        // were in this batch. Measured: 12 MB of "\n" froze the server (71 s of CPU in 10 s wall time)
+        // and it was still frozen after the client disconnected, because the backlog was already
+        // buffered and kept being re-shifted line by line.
+        size_t pos = 0;
         while (true) {
-            size_t nl = sess->buf.find('\n');
+            size_t nl = sess->buf.find('\n', pos);
             if (nl == std::string::npos) {
-                if (sess->buf.size() > SMTP_LINE_MAX) {
+                if (sess->buf.size() - pos > SMTP_LINE_MAX) {
+                    // Adversarial round 1, finding mail-1: this branch is reached again and again —
+                    // every chunk of a sender that just keeps sending with no newline re-enters pump()
+                    // (on_data() only queues instead of calling pump() while `sess->waiting` is set,
+                    // and this path never set it), so the SAME oversized, still-growing buffer is
+                    // re-scanned from the start on every read, and a new "500" reply is queued on top
+                    // of the one already in flight. Measured: one connection pinned a worker and grew
+                    // past 350 MB in under a minute. Mark the session waiting (as every other reply
+                    // path already does) and drop the buffer now — nothing in it will ever be a valid
+                    // line, and holding it serves no purpose while the close is in flight.
+                    sess->waiting = true;
+                    sess->buf.clear();
                     send_reply(fd, sess, "500 5.5.2 Line too long\r\n",
                                [this, fd]{ close_session(fd); });
                     return;
@@ -987,15 +1006,16 @@ struct SmtpServer::Impl {
                 break;
             }
 
-            std::string line = sess->buf.substr(0, nl);
-            sess->buf.erase(0, nl + 1);
+            std::string line = sess->buf.substr(pos, nl - pos);
+            pos = nl + 1;
             if (!line.empty() && line.back() == '\r') line.pop_back();
 
             sess->waiting = true;   // if dispatch starts a reply/worker, stop until it finishes
             bool keep_reading = dispatch_line(fd, sess, line);
-            if (!keep_reading) return; // a reply is in flight, in a worker, or the session closed — resume() continues
+            if (!keep_reading) { sess->buf.erase(0, pos); return; } // a reply is in flight, in a worker, or the session closed — resume() continues
             sess->waiting = false;
         }
+        sess->buf.erase(0, pos);
 
         // Need more data
         read_more(fd, sess);
