@@ -104,18 +104,15 @@ static const RlConfig& rl_config() {
 }
 
 // Token bucket — fixed-point (tokens * 1000) for lock-free atomic ops.
-// refill_per_ms = rpm / 60.0 tokens per ms (stored * 1000 as int64).
 struct TokenBucket {
     std::atomic<int64_t> tokens{0};   // fixed-point * 1000
     std::atomic<int64_t> last_ms{0};
     int64_t max_tokens{0};            // burst * 1000
-    int64_t refill_per_ms{0};         // rpm/60 * 1000
+    int64_t rpm_{0};                  // configured requests-per-minute (the refill numerator)
 
     void init(int rpm, int burst) {
-        max_tokens    = (int64_t)burst * 1000;
-        // rpm / 60 = tokens/second / 1000 * 1000 = token-units per ms
-        // RPM=120 → 2 token-units/ms (1 request = 1000 units → 500ms to earn 1 token)
-        refill_per_ms = std::max((int64_t)1, (int64_t)rpm / 60);
+        max_tokens = (int64_t)burst * 1000;
+        rpm_       = rpm;
         tokens.store(max_tokens);
         last_ms.store(now_ms());
     }
@@ -132,7 +129,13 @@ struct TokenBucket {
         if (elapsed <= 0) return;
         if (last_ms.compare_exchange_weak(last, now,
                 std::memory_order_relaxed, std::memory_order_relaxed)) {
-            int64_t add = elapsed * refill_per_ms;
+            // elapsed * rpm * 1000 units/request / 60000 ms/minute, simplified. Computed from the
+            // raw elapsed time, not from a once-floored "per-ms rate" (adversarial round 1, finding
+            // web-F5/net-1): the old refill_per_ms = max(1, rpm/60) floored EVERY configured RPM from
+            // 1 to 119 down to 0 and then clamped it back UP to 1 unit/ms — silently giving 60 RPM
+            // (1000 units / 1 unit-per-ms / 1000... = 60000ms for a full bucket) no matter how low an
+            // operator set the limit, which defeated e.g. a 5-per-minute login throttle.
+            int64_t add = elapsed * rpm_ / 60;
             int64_t cur = tokens.load(std::memory_order_relaxed);
             int64_t next = std::min(max_tokens, cur + add);
             tokens.store(next, std::memory_order_relaxed);
