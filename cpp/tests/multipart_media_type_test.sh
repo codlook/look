@@ -50,12 +50,30 @@ rows = [
     ("urlencoded; charset=UTF-8",      b"application/x-www-form-urlencoded; charset=UTF-8", b"a=1", "200", "a=1 file=-"),
     ("urlencoded, upper case type",    b"Application/X-WWW-Form-Urlencoded", b"a=1", "200", "a=1 file=-"),
     ("another type is not a form",     b"text/plain; note=application/x-www-form-urlencoded", b"a=1", "200", "a=- file=-"),
+    # adversarial round 1, finding web-F6: parse_media_type's parameter loop copies the remaining
+    # tail on every substr() — O(n^2) in the length of the Content-Disposition value. A oversized
+    # value is now refused outright (the part is skipped, same as any other malformed disposition).
+    ("oversized Content-Disposition",  b"multipart/form-data; boundary=B",
+     part(b" " * 8300 + b"a", b"1") + b"--B--\r\n", "200", "a=- file=-"),
 ]
 for name, ct, body, wc, wb in rows:
     code, b = post(ct, body)
     ok = code == wc and wb in b
     print("  %-4s %-32s %s %s" % ("OK" if ok else "FAIL", name, code, b[:60]))
     fail |= not ok
+
+# Timing regression: before the fix, a ~2 MB run of leading whitespace in one Content-Disposition
+# value took tens of seconds (O(n^2)); the size cap above should make this near-instant regardless
+# of worker count.
+import time
+huge_cd = b"Content-Disposition: " + b" " * 2_000_000 + b'form-data; name="a"'
+huge_part = b"--B\r\n" + huge_cd + b"\r\n\r\n1\r\n"
+t0 = time.time()
+code, b = post(b"multipart/form-data; boundary=B", huge_part + b"--B--\r\n")
+dt = time.time() - t0
+ok = dt < 5.0
+print("  %-4s %-32s %.2fs" % ("OK" if ok else "FAIL", "2 MB Content-Disposition value (timing)", dt))
+fail |= not ok
 sys.exit(fail)
 PY
 rc=$?

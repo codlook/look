@@ -296,7 +296,11 @@ static HttpClientResponse parse_response(const std::string& raw) {
         if (colon != std::string::npos) {
             std::string k = line.substr(0, colon);
             std::string v = line.substr(colon + 1);
-            while (!v.empty() && (v[0] == ' ' || v[0] == '\t')) v = v.substr(1);
+            // ops-6 (adversarial round 1): one substr() per leading space COPIES the whole remaining
+            // tail each time — O(n^2) for n leading spaces. A header value of a few hundred thousand
+            // spaces pinned a worker for over a minute. find_first_not_of + a single substr is O(n).
+            size_t lead = v.find_first_not_of(" \t");
+            v = lead == std::string::npos ? "" : v.substr(lead);
             // lowercase key for case-insensitive lookup
             std::string kl = k;
             std::transform(kl.begin(), kl.end(), kl.begin(), [](unsigned char c){ return std::tolower(c); });

@@ -92,6 +92,13 @@ inline std::string pct_piece(const std::string& v, bool& ok) {   // continuation
 inline bool parse_media_type(const std::string& v, std::string& type, std::map<std::string, std::string>& params) {
     using namespace mime_detail;
     params.clear();
+    // Adversarial round 1, finding web-F6/ops-6-class: the parameter loop below does rest =
+    // rest.substr(...) on every parameter and on every run of whitespace — each substr() COPIES
+    // the remaining tail, so the whole parse is O(n^2) in the length of v. A real
+    // Content-Disposition/Content-Type value is a handful of bytes; refuse anything absurd
+    // outright instead of rewriting the parser to be cursor-based. 8 KiB is already far more
+    // than any real "form-data; name=...; filename=...*N*" value needs.
+    if (v.size() > 8192) return false;
     size_t semi = v.find(';');
     type = lower(trim_ws(v.substr(0, semi)));
     {   // a token, or a token "/" token
