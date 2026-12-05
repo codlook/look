@@ -12,8 +12,25 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <stdexcept>
 
 namespace look {
+
+// A NUL byte (or any other control character) inside a path string breaks every guard above:
+// the C++ string the guard validates is NOT the string the OS actually opens. std::ifstream /
+// std::ofstream / fopen() hand the path to a C API that stops at the first '\0' — so
+// "public_docs/../.env\0.txt" is CHECKED as the whole (harmless, in-root) string, but OPENED
+// as "public_docs/../.env" (a different, shorter path the app's own prefix+suffix pattern, e.g.
+// `"dir/" . $input . ".ext"`, was meant to keep the user out of). Other control characters
+// (0x01-0x1F, DEL) are rejected too: none is valid in a real filename and letting them through
+// serves no legitimate use. Call this FIRST, before any other path logic, on every path that can
+// carry request data — file::*, template::render, and any future path-taking function.
+inline void reject_path_control_chars(const std::string& path) {
+    for (unsigned char c : path) {
+        if (c < 0x20 || c == 0x7f)
+            throw std::runtime_error("file: invalid path (control character): " + path);
+    }
+}
 
 inline bool path_under_root(const std::string& root, const std::string& cand) {
     namespace fs = std::filesystem;
