@@ -110,13 +110,16 @@ enable site.com "$DOC/index.lk" 2 http 9160 >/dev/null
 check ".look pointing at /etc: nothing is written in /etc" '[ ! -e /etc/look-site-com.secret ]'
 rm -f "$HOME_A/.look"
 
-echo "== a disabled site does not serve its .look files =="
+echo "== a disabled site does not serve ANY file from its document root (adversarial round 1, ops-2) =="
+# OLD RULE denied only "^\.look" — .env, .db and the .lk source itself were still servable as plain
+# files while a site was stopped. Now the whole root is denied except /.well-known (ACME).
 enable site.com "$DOC/index.lk" 2 http 9160 >/dev/null
 disable look-site-com site.com >/dev/null
 CONF=/var/www/vhosts/system/site.com/conf/vhost.conf
-check "after disable the site's Apache config refuses /.look* files" 'grep -q "FilesMatch" "$CONF" 2>/dev/null && grep -q "Require all denied" "$CONF"'
+check "after disable the site's Apache config denies the whole document root" 'grep -q "RewriteRule \^ - \[F,L\]" "$CONF" 2>/dev/null'
+check "… except /.well-known (ACME domain validation)" 'grep -q "well-known" "$CONF" 2>/dev/null'
 check "… and no longer proxies to the stopped service" '! grep -q "ProxyPass /" "$CONF" 2>/dev/null'
-check "… the same for HTTPS" 'grep -q "Require all denied" /var/www/vhosts/system/site.com/conf/vhost_ssl.conf 2>/dev/null'
+check "… the same for HTTPS" 'grep -q "RewriteRule \^ - \[F,L\]" /var/www/vhosts/system/site.com/conf/vhost_ssl.conf 2>/dev/null'
 check "no sudo in any command of the scripts (comments aside)" '! grep -nE "^[^#]*\bsudo " "$PLUG"/*.sh'
 
 echo

@@ -34,16 +34,21 @@ if [ "$REMOVE" = "remove" ]; then
     /bin/systemctl daemon-reload
 fi
 
-# vhost config: the Apache proxy rule is removed and a rule that denies /.look* files stays in its place.
+# vhost config: the Apache proxy rule is removed and a deny-everything rule stays in its place.
 # Files used to be deleted: Apache reverted to serving the web root as plain files and the /.look.env
-# in the web root (database password) could be downloaded. The rule stays as long as the site is stopped; when the site is
-# enabled again, enable.sh writes the files with the proxy rule (including the same deny rule).
+# in the web root (database password) could be downloaded. OLD RULE denied only "^\.look" — that still
+# left .env, .db, and the LOOK source itself (.lk) servable as plain files while stopped (adversarial
+# round 1, finding ops-2). Deny the whole document root instead, with the one exception ACME/Let's
+# Encrypt domain validation needs (/.well-known/). The rule stays as long as the site is stopped; when
+# the site is enabled again, enable.sh writes the files with the proxy rule (including the same deny rule).
 if [ -n "$DOMAIN" ]; then
     CONF_DIR="/var/www/vhosts/system/${DOMAIN}/conf"
     mkdir -p "$CONF_DIR"
-    DENY_CONF='<FilesMatch "^\.look">
-    Require all denied
-</FilesMatch>'
+    DENY_CONF='<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteCond %{REQUEST_URI} !^/\.well-known/
+RewriteRule ^ - [F,L]
+</IfModule>'
     for f in vhost.conf vhost_ssl.conf; do
         printf '%s\n' "$DENY_CONF" > "$CONF_DIR/$f"
     done
