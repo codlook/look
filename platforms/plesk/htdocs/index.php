@@ -235,6 +235,25 @@ if ($action !== '') {
         echo json_encode(['ok'=>false,'error'=>'Cross-origin request blocked']); exit;
     }
 
+    // SECURITY — authorization: every action here (read_script, save_script, logs, add, stop, start,
+    // delete) acts on a $domain the request names, with NO check that the caller owns that domain.
+    // A reseller or customer session with any access to this extension could read or replace another
+    // customer's script, or stop/delete another customer's site. This file is also reachable directly
+    // as /modules/look-lang/index.php (see the comment at the top), bypassing IndexController entirely
+    // — so the check belongs HERE, not only in the controller. Fail closed: if the client's admin
+    // status cannot be determined at all, treat it as not-admin rather than letting the request through.
+    $is_admin = false;
+    try {
+        $client = pm_Session::getClient();
+        $is_admin = $client && $client->isAdmin();
+    } catch (\Throwable $e) {
+        $is_admin = false;
+    }
+    if (!$is_admin) {
+        http_response_code(403);
+        echo json_encode(['ok'=>false,'error'=>'Administrator access required']); exit;
+    }
+
     $domains = load_domains();
 
     if ($action === 'status') {

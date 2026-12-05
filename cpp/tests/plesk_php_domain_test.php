@@ -141,6 +141,20 @@ $view = file_get_contents(__DIR__ . '/../../platforms/plesk/htdocs/phtml/index.p
     ? pass("the form fills the script path from the recorded root")
     : fl("the form still builds the path from the domain name");
 
+echo "== 7) AJAX handler: gates every action on isAdmin() (adversarial round 1, ops-1) ==\n";
+// ops-1: this endpoint is also reachable directly as /modules/look-lang/index.php, bypassing
+// IndexController's own admin-only level — so the check must live HERE, before "$domains = load_domains();"
+// (the first line that acts on a $domain the request names), applying to every action the same
+// way the cross-origin check above it does (no per-action allowlist to forget to update).
+if (!preg_match('/\$host === \'\' \|\| !\$src_host.*?\$domains = load_domains\(\);/s', $code, $m)) {
+    fl("AJAX handler's guard block was not found (restructured?)");
+} else {
+    $block = $m[0];
+    (str_contains($block, 'pm_Session::getClient()') && str_contains($block, 'isAdmin()'))
+        ? pass("every action checks pm_Session::getClient()->isAdmin() before touching a domain")
+        : fl("the isAdmin() gate is missing between the cross-origin check and load_domains()");
+}
+
 /* --- POSITIVE CONTROL: if the source were weakened (permissive regex) the injection would pass --- */
 echo "== 6) POZİTİF KONTROL: naif regex privesc payload'ını KABUL eder (test ayırt edici) ==\n";
 $naive = '/.+/';
