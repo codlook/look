@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cstring>
 #include "look/http_server.h"
+#include "look/url_path.h"   // canonicalize_url_path — router/request::path() must agree (web-F2)
 
 namespace look {
 
@@ -137,10 +138,10 @@ inline int http_parse_request(const std::string& raw, HttpRequest& req) {
 
     size_t qpos = target.find('?');
     if (qpos != std::string::npos) {
-        req.path         = target.substr(0, qpos);
+        req.path         = canonicalize_url_path(target.substr(0, qpos));
         req.query_string = target.substr(qpos + 1);
     } else {
-        req.path = target;
+        req.path = canonicalize_url_path(target);
     }
 
     // ── Header fields ───────────────────────────────────────────────────────────
@@ -221,9 +222,15 @@ inline int http_parse_request(const std::string& raw, HttpRequest& req) {
         }
     }
 
-    // SSE detection
+    // SSE detection — GET only (adversarial round 1, finding web-F5-suspected/net-2): an
+    // `Accept: text/event-stream` header used to upgrade ANY method, including POST, to a held
+    // streaming connection BEFORE the route handler (and its rate limiting) ever ran — a login
+    // attempt could add the header and keep its own connection open for free, bypassing the
+    // per-IP limiter entirely. A real SSE client (EventSource) only ever issues GET. A non-GET
+    // request with the header is now just an ordinary request: it reaches its route handler (and
+    // the rate limiter) exactly like any other method would, instead of upgrading or erroring.
     auto it_acc = req.headers.find("accept");
-    if (it_acc != req.headers.end()) {
+    if (it_acc != req.headers.end() && req.method == "GET") {
         if (it_acc->second.find("text/event-stream") != std::string::npos)
             req.upgrade_sse = true;
     }
