@@ -34,21 +34,33 @@ if [ "$REMOVE" = "remove" ]; then
     /bin/systemctl daemon-reload
 fi
 
-# vhost config: the Apache proxy rule is removed and a deny-everything rule stays in its place.
-# Files used to be deleted: Apache reverted to serving the web root as plain files and the /.look.env
-# in the web root (database password) could be downloaded. OLD RULE denied only "^\.look" — that still
-# left .env, .db, and the LOOK source itself (.lk) servable as plain files while stopped (adversarial
-# round 1, finding ops-2). Deny the whole document root instead, with the one exception ACME/Let's
-# Encrypt domain validation needs (/.well-known/). The rule stays as long as the site is stopped; when
-# the site is enabled again, enable.sh writes the files with the proxy rule (including the same deny rule).
+# vhost config: the Apache proxy rule is removed and a deny rule stays in its place. Files used to
+# be deleted: Apache reverted to serving the web root as plain files and the /.look.env in the web
+# root (database password) could be downloaded. OLD RULE denied only "^\.look" — that still left
+# .env, .db, and the LOOK source itself (.lk) servable as plain files while stopped (adversarial
+# round 1, finding ops-2; FIRST fix used <IfModule mod_rewrite.c> — the analyst caught that this
+# fails OPEN: with mod_rewrite not loaded the whole block is a silent no-op and the document root
+# goes right back to being served. LocationMatch + Require all denied is core Apache, no module to
+# miss).
+#
+# Stop (REMOVE unset): deny the WHOLE document root except /.well-known (ACME domain validation) —
+# the site may come back with Start, so nothing of it should be servable meanwhile.
+# Remove (the panel deleted the domain's LOOK record): drop the deny-everything rule — Plesk may
+# reuse this document root for an ordinary site with no LOOK service behind it at all, and that
+# site must not inherit a blanket 403. Keep only the narrow, LOOK-specific rule: whatever LOOK
+# itself left behind (.look*, .env, .db, .lk) stays refused regardless of what runs here next.
 if [ -n "$DOMAIN" ]; then
     CONF_DIR="/var/www/vhosts/system/${DOMAIN}/conf"
     mkdir -p "$CONF_DIR"
-    DENY_CONF='<IfModule mod_rewrite.c>
-RewriteEngine On
-RewriteCond %{REQUEST_URI} !^/\.well-known/
-RewriteRule ^ - [F,L]
-</IfModule>'
+    if [ "$REMOVE" = "remove" ]; then
+        DENY_CONF='<FilesMatch "(^\.look|\.env$|\.db$|\.lk$)">
+    Require all denied
+</FilesMatch>'
+    else
+        DENY_CONF='<LocationMatch "^/(?!\.well-known/)">
+    Require all denied
+</LocationMatch>'
+    fi
     for f in vhost.conf vhost_ssl.conf; do
         printf '%s\n' "$DENY_CONF" > "$CONF_DIR/$f"
     done

@@ -110,16 +110,32 @@ enable site.com "$DOC/index.lk" 2 http 9160 >/dev/null
 check ".look pointing at /etc: nothing is written in /etc" '[ ! -e /etc/look-site-com.secret ]'
 rm -f "$HOME_A/.look"
 
-echo "== a disabled site does not serve ANY file from its document root (adversarial round 1, ops-2) =="
+echo "== a STOPPED site does not serve ANY file from its document root (adversarial round 1, ops-2) =="
 # OLD RULE denied only "^\.look" — .env, .db and the .lk source itself were still servable as plain
-# files while a site was stopped. Now the whole root is denied except /.well-known (ACME).
+# files while a site was stopped. FIRST fix used <IfModule mod_rewrite.c> (caught by the analyst:
+# with mod_rewrite not loaded, that block is a silent no-op and the whole root is served again — a
+# fail-OPEN module dependency). Now it is a core directive: LocationMatch + Require all denied,
+# which Apache always has, with no module to miss.
 enable site.com "$DOC/index.lk" 2 http 9160 >/dev/null
 disable look-site-com site.com >/dev/null
 CONF=/var/www/vhosts/system/site.com/conf/vhost.conf
-check "after disable the site's Apache config denies the whole document root" 'grep -q "RewriteRule \^ - \[F,L\]" "$CONF" 2>/dev/null'
+check "after Stop the config denies the whole document root (core directive, no module needed)" \
+    'grep -q "LocationMatch" "$CONF" 2>/dev/null && grep -q "Require all denied" "$CONF" 2>/dev/null'
 check "… except /.well-known (ACME domain validation)" 'grep -q "well-known" "$CONF" 2>/dev/null'
 check "… and no longer proxies to the stopped service" '! grep -q "ProxyPass /" "$CONF" 2>/dev/null'
-check "… the same for HTTPS" 'grep -q "RewriteRule \^ - \[F,L\]" /var/www/vhosts/system/site.com/conf/vhost_ssl.conf 2>/dev/null'
+check "… the same for HTTPS" 'grep -q "LocationMatch" /var/www/vhosts/system/site.com/conf/vhost_ssl.conf 2>/dev/null'
+check "… does NOT depend on mod_rewrite (no IfModule mod_rewrite.c anywhere)" '! grep -q "mod_rewrite" "$CONF" 2>/dev/null'
+
+echo "== Remove leaves only the narrow LOOK-file rule, not a blanket deny (user decision 2026-12-05) =="
+# Plesk may reuse this document root for an unrelated site once the domain's LOOK record is
+# deleted — that site must not inherit a blanket 403. Only .look*, .env, .db and .lk stay refused.
+enable site.com "$DOC/index.lk" 2 http 9160 >/dev/null
+disable look-site-com site.com remove >/dev/null
+check "after Remove the config does NOT deny the whole root" '! grep -q "LocationMatch" "$CONF" 2>/dev/null'
+check "… but still refuses .env/.db/.lk/.look* by name" \
+    'grep -q "FilesMatch" "$CONF" 2>/dev/null && grep -qE "\\\\\.env\\\$|\\\\\.db\\\$|\\\\\.lk\\\$" "$CONF" 2>/dev/null'
+check "… the unit file really is gone (Remove, not just Stop)" '[ ! -e /etc/systemd/system/look-site-com.service ]'
+
 check "no sudo in any command of the scripts (comments aside)" '! grep -nE "^[^#]*\bsudo " "$PLUG"/*.sh'
 
 echo
