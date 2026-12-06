@@ -22,6 +22,7 @@
 #endif
 #include <ctime>
 #include "look/fcgi.h"
+#include "look/url_path.h"     // canonicalize_url_path — router/request::path() must agree (web-F2)
 #include "look/health_path.h"  // yerleşik sağlık yolu — tek kaynak (HTTP modu da kullanır)
 #include "look/fcgi_parse.h"   // saf wire-parse dikişi (drift yok — tablo/fuzz test hedefi)
 #include "look/path_guard.h"   // kanonik symlink/traversal kapisi (string kontrolu yetmez)
@@ -569,7 +570,7 @@ static look::WebContext make_web_context(const look::FcgiRequest& req) {
         std::string sn = param("SCRIPT_NAME");
         bool sn_is_lk  = sn.size() > 3 && sn.substr(sn.size()-3) == ".lk";
         if (sn_is_lk && uri.rfind(sn, 0) == 0) uri = uri.substr(sn.size());
-        web.path = uri.empty() ? "/" : uri;
+        web.path = look::canonicalize_url_path(uri.empty() ? "/" : uri);
     }
 
     web.body         = req.body;

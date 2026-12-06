@@ -6,6 +6,7 @@
 #include <string>
 #include <algorithm>
 #include "look/http_server.h"
+#include "look/url_path.h"   // canonicalize_url_path — router/request::path() must agree (web-F2)
 
 namespace look {
 
@@ -29,10 +30,10 @@ inline bool http_parse_request(const std::string& raw, HttpRequest& req) {
 
     size_t qpos = full_path.find('?');
     if (qpos != std::string::npos) {
-        req.path         = full_path.substr(0, qpos);
+        req.path         = canonicalize_url_path(full_path.substr(0, qpos));
         req.query_string = full_path.substr(qpos + 1);
     } else {
-        req.path = full_path;
+        req.path = canonicalize_url_path(full_path);
     }
 
     pos = line_end + 2;
