@@ -1,3 +1,4 @@
+#include "look/path_guard.h"   // reject_path_control_chars — NUL-byte suffix-bypass guard
 #include "look/stdlib.h"
 #include "look/web.h"
 #include <cstdint>
@@ -69,6 +70,7 @@ static std::string get_file_root() {
 }
 
 static void assert_in_file_root(const std::string& path) {
+    look::reject_path_control_chars(path);
     std::string root = get_file_root();
     if (root.empty()) return; // unrestricted
     std::error_code ec;
@@ -221,6 +223,7 @@ Module make_file_module() {
 
         // Alt klasör adı — path karakteri içeremez
         std::string subdir = args[1].to_string();
+        look::reject_path_control_chars(subdir);
         if (subdir.find('/') != std::string::npos ||
             subdir.find('\\') != std::string::npos ||
             subdir.find("..") != std::string::npos)

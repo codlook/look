@@ -1,3 +1,4 @@
+#include "look/path_guard.h"    // reject_path_control_chars — NUL-byte suffix-bypass guard
 #include "look/template.h"
 #include "look/stdlib.h"
 #include "look/html_escape.h"
@@ -433,6 +434,7 @@ static bool tpl_within(const std::string& b, const std::string& f) {
 }
 
 std::string TemplateEngine::resolve_path(const std::string& path) {
+    look::reject_path_control_chars(path);
     fs::path p(path);
     // Add .html extension if no extension given
     if (!p.has_extension()) p += ".html";
