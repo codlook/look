@@ -1982,6 +1982,17 @@ jobs:
           cd cpp
           bash tests/route_group_test.sh build/lk-fcgi 7715
 
+      # Adversarial round 1, finding web-F2 — VM::route_match() already drops empty path segments,
+      # so "//admin/x" and "/admin/x/" matched the SAME route as "/admin/x", but request::path() used
+      # to hand back the raw, uncanonicalized path: a before_route() guard written the documented way
+      # (string::starts_with / exact ==) saw a different string and let the request through. Path
+      # canonicalized once in http_parse.h/fcgi_main.cpp; the query string is never touched (security).
+      - name: "before_route() sees the same path the router matches (// and trailing /)"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/before_route_path_canon_test.sh build/lk-fcgi 7916
+
       # runtime::stats() observability counters — request_count/errors_5xx/latency/db_pool.
       # request_count was once broken to 0 on the web (setup interpreter vs VM path). Self-discriminating
       # delta assertions: if a counter is broken into a no-op the value stays flat → RED (sabotage→0 delta verified).

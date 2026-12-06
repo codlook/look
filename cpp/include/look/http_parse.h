@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cstring>
 #include "look/http_server.h"
+#include "look/url_path.h"   // canonicalize_url_path — router/request::path() must agree (web-F2)
 
 namespace look {
 
@@ -137,10 +138,10 @@ inline int http_parse_request(const std::string& raw, HttpRequest& req) {
 
     size_t qpos = target.find('?');
     if (qpos != std::string::npos) {
-        req.path         = target.substr(0, qpos);
+        req.path         = canonicalize_url_path(target.substr(0, qpos));
         req.query_string = target.substr(qpos + 1);
     } else {
-        req.path = target;
+        req.path = canonicalize_url_path(target);
     }
 
     // ── Header fields ───────────────────────────────────────────────────────────
