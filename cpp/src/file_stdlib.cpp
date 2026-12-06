@@ -1,4 +1,5 @@
 #include "look/mem_budget.h"   // mem_reserve — budget before a large allocation
+#include "look/path_guard.h"   // reject_path_control_chars — NUL-byte suffix-bypass guard
 #include "look/stdlib.h"
 #include "look/web.h"
 #include "look/request_scope.h"   // current_request_web: the request's DOCUMENT_ROOT value
@@ -108,6 +109,7 @@ static fs::path resolve_all_links(const fs::path& abs, int depth = 0) {
 }
 
 static void assert_in_file_root(const std::string& path) {
+    look::reject_path_control_chars(path);
     std::string root = get_file_root();
     if (root.empty()) return; // unrestricted
     std::error_code ec;
@@ -269,6 +271,7 @@ Module make_file_module() {
 
         // Subfolder name — cannot contain path characters
         std::string subdir = args[1].to_string();
+        look::reject_path_control_chars(subdir);
         if (subdir.find('/') != std::string::npos ||
             subdir.find('\\') != std::string::npos ||
             subdir.find("..") != std::string::npos)

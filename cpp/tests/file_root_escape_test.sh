@@ -68,6 +68,19 @@ print("main")'
 run "use link to outside"         "outside the application directory" 'use "modlink.lk"
 print("main")'
 
+# Adversarial round 1, finding web-F1: a NUL byte truncates the string the OS actually opens, while
+# the containment check above sees and approves the WHOLE string (still inside the root, since the
+# NUL and the rest of the fixed suffix are just more characters to std::string). The app's own
+# "dir/" . $input . ".ext" pattern (documented, used to restrict a user-chosen name to one directory
+# and one extension) is defeated this way — not LOOK_FILE_ROOT itself. Both must be rejected outright.
+echo "DB_PASS=topsecret-env-value" > "$A/.env"
+run "NUL defeats the fixed .txt suffix"  "control character" 'use file
+print(file::read("../.env\0.txt"))'
+run "NUL defeats a template suffix"      "control character" 'use file
+use template
+print(template::render("../.env\0"))'
+[ "$(cat "$A/.env" 2>/dev/null)" = "DB_PASS=topsecret-env-value" ] || { echo "  FAIL .env was read or moved through a NUL-truncated path"; fail=1; }
+
 # file::store with a hand-made array, in a web request
 echo "DB_PASS=topsecret" > "$A/.env"
 cat > "$A/st.lk" <<LK
