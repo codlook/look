@@ -2057,6 +2057,24 @@ jobs:
           cd cpp
           bash tests/before_route_path_canon_test.sh build/lk-fcgi 7916
 
+      - name: "a configured rate limit below 120 per minute is applied"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/http_rate_limit_test.sh build/lk-fcgi 7944
+
+      - name: "one SMTP connection cannot freeze the server"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/smtp_line_dos_test.sh build/lk-fcgi 7831
+
+      - name: "only GET opens an SSE stream"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/sse_get_only_test.sh build/lk-fcgi 7769
+
       # runtime::stats() observability counters — request_count/errors_5xx/latency/db_pool.
       # request_count was once broken to 0 on the web (setup interpreter vs VM path). Self-discriminating
       # delta assertions: if a counter is broken into a no-op the value stays flat → RED (sabotage→0 delta verified).
