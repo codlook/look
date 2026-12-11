@@ -393,8 +393,9 @@ void VM::dispatch_routes(const std::string& method, const std::string& path) {
     output_ << "404 Not Found";
 }
 
-bool VM::route_match(const std::string& pattern, const std::string& path,
-                     std::vector<Value>& params) {
+// Segment match of a route pattern against a path; {name} segments are collected (URL-decoded).
+static bool match_route_pattern(const std::string& pattern, const std::string& path,
+                                std::vector<std::pair<std::string, std::string>>& named) {
     auto split = [](const std::string& s) {
         std::vector<std::string> v;
         std::istringstream ss(s);
@@ -404,18 +405,36 @@ bool VM::route_match(const std::string& pattern, const std::string& path,
     };
     auto pp = split(pattern), rp = split(path);
     if (pp.size() != rp.size()) return false;
-    // Collect the named params; write to web_ctx_ only on a FULL match (a partial
-    // match must not pollute route_params).
-    std::vector<std::pair<std::string, std::string>> named;
     for (size_t i = 0; i < pp.size(); ++i) {
         if (pp[i].size() > 2 && pp[i].front() == '{' && pp[i].back() == '}') {
             // URL-decode the path segment (query params already are; path params were not —
             // /p/%C3%BC gave "%C3%BC" not "ü"). plus_is_space=false: '+' is literal in a path.
             std::string dv = WebContext::url_decode(rp[i], false);
-            params.push_back(Value(dv));
             named.emplace_back(pp[i].substr(1, pp[i].size() - 2), dv);
         } else if (pp[i] != rp[i]) return false;
     }
+    return true;
+}
+
+bool has_connection_route(const std::vector<VmRoute>& routes, const std::string& method, const std::string& path) {
+    for (const auto& entry : routes) {
+        size_t colon = entry.pattern.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string m = entry.pattern.substr(0, colon);
+        if (m != method && m != "*") continue;
+        std::vector<std::pair<std::string, std::string>> named;
+        if (match_route_pattern(entry.pattern.substr(colon + 1), path, named)) return m == method;
+    }
+    return false;
+}
+
+bool VM::route_match(const std::string& pattern, const std::string& path,
+                     std::vector<Value>& params) {
+    // Collect the named params; write to web_ctx_ only on a FULL match (a partial
+    // match must not pollute route_params).
+    std::vector<std::pair<std::string, std::string>> named;
+    if (!match_route_pattern(pattern, path, named)) return false;
+    for (auto& [k, v] : named) params.push_back(Value(v));
     // so that request::param("id") / route::param("id") work on the VM path too
     // (the old interpreter filled route_params — the divergence is fixed).
     if (web_ctx_)

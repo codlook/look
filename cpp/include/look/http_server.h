@@ -59,6 +59,9 @@ struct HttpConn {
 using HttpHandler = std::function<void(const HttpRequest&, HttpResponse&)>;
 using WsHandler   = std::function<void(std::shared_ptr<WsConnection>,  const HttpRequest&)>;
 using SseHandler  = std::function<void(std::shared_ptr<SseConnection>, const HttpRequest&)>;
+// Is there a route for a "WS" / "SSE" connection on this path? Without one the request is not upgraded:
+// it is an ordinary request (normal reply, rate limit).
+using ConnRouteCheck = std::function<bool(const char* method, const std::string& path)>;
 
 // ── HTTP server ───────────────────────────────────────────────────────────────
 //
@@ -71,7 +74,8 @@ class HttpServer {
 public:
     explicit HttpServer(int port, int workers, HttpHandler handler,
                         WsHandler  ws_handler  = nullptr,
-                        SseHandler sse_handler = nullptr);
+                        SseHandler sse_handler = nullptr,
+                        ConnRouteCheck has_conn_route = nullptr);
     ~HttpServer();
 
     // Start listening and enter event loop — blocks.

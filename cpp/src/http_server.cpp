@@ -275,6 +275,7 @@ struct HttpServer::Impl {
     HttpHandler  handler;
     WsHandler    ws_handler;
     SseHandler   sse_handler;
+    ConnRouteCheck has_conn_route;
     // CSWSH protection (actual behavior — handle_ws_upgrade): EMPTY = safe default
     // SAME-ORIGIN (if Origin is present it must match Host; a cross-origin browser request = the CSWSH
     // vector is rejected; a backend/wscat client without Origin is allowed). SET (LOOK_WS_ORIGINS) = only the origins
@@ -812,13 +813,15 @@ struct HttpServer::Impl {
             }
 
             // WS upgrade → hand over to the event loop, the worker is freed
-            if (req.upgrade_websocket && ws_handler) {
+            // Only on a path that has such a route: the upgrade skips the HTTP handler (and its rate limit),
+            // so any other path stays an ordinary request.
+            if (req.upgrade_websocket && ws_handler && has_conn_route && has_conn_route("WS", req.path)) {
                 handle_ws_upgrade(fd, req, ip_slot.moved);
                 return;
             }
 
             // SSE upgrade → hand over to the event loop
-            if (req.upgrade_sse && sse_handler) {
+            if (req.upgrade_sse && sse_handler && has_conn_route && has_conn_route("SSE", req.path)) {
                 handle_sse_upgrade(fd, req, ip_slot.moved);
                 return;
             }
@@ -1334,7 +1337,7 @@ void HttpServer::ws_close_hook(int fd) {
 }
 
 HttpServer::HttpServer(int port, int workers, HttpHandler handler,
-                       WsHandler ws_handler, SseHandler sse_handler)
+                       WsHandler ws_handler, SseHandler sse_handler, ConnRouteCheck has_conn_route)
     : impl_(std::make_unique<Impl>())
 {
     s_ws_close_impl.store(impl_.get());
@@ -1344,6 +1347,7 @@ HttpServer::HttpServer(int port, int workers, HttpHandler handler,
     impl_->handler     = std::move(handler);
     impl_->ws_handler  = std::move(ws_handler);
     impl_->sse_handler = std::move(sse_handler);
+    impl_->has_conn_route = std::move(has_conn_route);
     impl_->loop        = EventLoop::create();
 
     // CSWSH protection: LOOK_WS_ORIGINS=https://site.com,https://other.com

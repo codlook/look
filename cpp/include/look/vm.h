@@ -51,6 +51,11 @@ struct VmRoute {
     std::vector<Closure*> middlewares; // route-level middleware list (filled during setup)
 };
 
+// True if a "WS" / "SSE" request for `path` reaches a route registered for that method — the same walk
+// as VM::dispatch_routes (the first entry matching the method or "*" wins). The HTTP server asks this
+// BEFORE it turns a request into a held connection.
+bool has_connection_route(const std::vector<VmRoute>& routes, const std::string& method, const std::string& path);
+
 // ── VM ────────────────────────────────────────────────────────────────────────
 
 class VM {

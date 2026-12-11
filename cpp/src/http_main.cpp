@@ -2287,7 +2287,13 @@ void run_http_mode(int port, int workers, const std::string& script_path_str) {
 #endif  // _WIN32 — mail servers
 
     try {
-        look::HttpServer server(port, workers, http_handler, ws_handler, sse_handler);
+        // A request is upgraded to a held connection only if the current program has a route for it.
+        auto has_conn_route = [](const char* method, const std::string& path) {
+            std::shared_ptr<const HttpApp::Snap> snap;
+            { std::shared_lock<std::shared_mutex> sl(g_http_mutex); snap = g_http_app.snap; }
+            return snap && snap->route_closures && look::has_connection_route(*snap->route_closures, method, path);
+        };
+        look::HttpServer server(port, workers, http_handler, ws_handler, sse_handler, has_conn_route);
         // Graceful shutdown (look/shutdown.h): SIGTERM/SIGINT stop new connections, those in progress finish,
         // run() returns when the workers finish.
         look::shutdown::on_begin([&server] { server.begin_shutdown(); });
