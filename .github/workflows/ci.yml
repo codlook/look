@@ -168,6 +168,12 @@ jobs:
           cd cpp
           bash tests/startup_resource_failure_test.sh ./build/lk-fcgi
 
+      - name: "FastCGI script resolution is confined to the server's own root"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/fcgi_script_confinement_test.sh build/lk-fcgi 7918
+
       # http:: sent the request with one send(): a slow server let the send timeout expire and
       # the rest of the body was never sent, with no error (8 MB POST: 2.6 MB arrived).
       - name: "http:: sends the whole request body to a slow server"

@@ -35,7 +35,9 @@ cat > /etc/apache2/sites-available/000-default.conf << 'APACHECONF'
 APACHECONF
 
 a2dismod mpm_event 2>/dev/null; a2enmod mpm_prefork cgi 2>/dev/null
-/usr/local/bin/look-fcgi --port 9000 &
+# run from the site's own DocumentRoot: look-fcgi confines every script it serves to its
+# working directory at startup, fixed once, never per request
+(cd /var/www/html && /usr/local/bin/look-fcgi --port 9000) &
 sleep 1
 apache2ctl start
 echo "=== LOOK çalışıyor — http://localhost:8080/ ==="

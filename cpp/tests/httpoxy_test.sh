@@ -37,7 +37,7 @@ LK
 }
 call() {   # call <proxy var> → $out
     out="$(cd "$TMP" && env -i PATH="$PATH" MSYS2_ENV_CONV_EXCL="PATH_INFO;REQUEST_URI" REQUEST_METHOD=GET \
-        SCRIPT_FILENAME="$TMP/app.lk" PATH_INFO=/ REQUEST_URI=/ GATEWAY_INTERFACE=CGI/1.1 LOOK_ALLOW_SSRF=1 \
+        SCRIPT_FILENAME="$TMP/app.lk" DOCUMENT_ROOT="$TMP" PATH_INFO=/ REQUEST_URI=/ GATEWAY_INTERFACE=CGI/1.1 LOOK_ALLOW_SSRF=1 \
         "$1=http://127.0.0.1:$PPORT" "$CGI" 2>&1 | tr -d '\r' | tail -1)"
 }
 fail=0

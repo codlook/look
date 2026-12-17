@@ -352,7 +352,7 @@
   <h3>Binary Selection</h3>
   <table>
     <tr><th>What you want</th><th>Binary to use</th><th>Command</th></tr>
-    <tr><td>Production web app (Apache/nginx)</td><td><code>look-fcgi</code></td><td><code>look-fcgi --port 9000 --workers 8</code></td></tr>
+    <tr><td>Production web app (Apache/nginx)</td><td><code>look-fcgi</code></td><td><code>cd /var/www/mysite &amp;&amp; look-fcgi --port 9000 --workers 8</code></td></tr>
     <tr><td>WebSocket / SSE / real-time</td><td><code>look-fcgi --mode http</code></td><td><code>look-fcgi --mode http --port 8090 --workers 4 index.lk</code></td></tr>
     <tr><td>CLI script / language testing</td><td><code>lk</code></td><td><code>lk script.lk</code></td></tr>
     <tr><td>Syntax + undefined-call check (without running)</td><td><code>lk --check</code></td><td><code>lk --check script.lk</code> → <code>OK</code> or <code>CHECK &lt;line&gt; &lt;column&gt; &lt;message&gt;</code></td></tr>
@@ -379,8 +379,9 @@
 <pre><code><span class="cm"># CLI — run directly</span>
 look hello.lk
 
-<span class="cm"># FastCGI — behind Apache/Nginx</span>
-look-fcgi --port 9000
+<span class="cm"># FastCGI — behind Apache/Nginx (run from the site's own directory — look-fcgi
+# confines every script it serves to this working directory)</span>
+cd /var/www/mysite &amp;&amp; look-fcgi --port 9000
 
 <span class="cm"># Standalone HTTP (without Apache)</span>
 look-fcgi --mode http --port 8080</code></pre>
@@ -2599,16 +2600,20 @@ LOOK_PARALLEL_LIMIT=50</code></pre>
   tasks for now.</p>
 
   <h3>Starting</h3>
-  <pre><code><span class="cm"># Windows — 4 worker threads</span>
-Start-Process <span class="str">"lk-fcgi.exe"</span> -ArgumentList <span class="str">"--port 9000 --workers 4"</span> -WindowStyle Hidden
+  <pre><code><span class="cm"># Windows — 4 worker threads; -WorkingDirectory sets the new PROCESS's cwd — Set-Location only
+# changes PowerShell's own, which Start-Process does not inherit</span>
+Start-Process <span class="str">"lk-fcgi.exe"</span> -ArgumentList <span class="str">"--port 9000 --workers 4"</span> -WorkingDirectory <span class="str">"C:\sites\mysite"</span> -WindowStyle Hidden
 
 <span class="cm"># Linux systemd</span>
 ExecStart=/opt/look/lk-fcgi --port 9000 --workers 8
+WorkingDirectory=/var/www/mysite
 
 <span class="cm"># if workers isn't specified → hardware_concurrency() (at least 2)</span></code></pre>
 
   <h3>Architecture</h3>
-  <pre><code>look-fcgi --port 9000 --workers N
+  <pre><code><span class="cm"># run from the site's own directory — look-fcgi confines every script it
+# serves to this working directory, fixed once at startup</span>
+look-fcgi --port 9000 --workers N
 
 Each request → a worker thread from the ThreadPool:
   1. shared_mutex (read lock for the duration of dispatch)
@@ -4076,7 +4081,7 @@ LOOK_MAIL_DIR=/var/mail/look</code></pre>
   <p class="lead">LOOK's most important performance feature. In FastCGI mode, <code>index.lk</code> is loaded, parsed and interpreted only once.</p>
 
   <h3>How It Works</h3>
-  <pre><code><span class="cm"># look-fcgi.exe --port 9000</span>
+  <pre><code><span class="cm"># run from the site's own directory: look-fcgi.exe --port 9000</span>
 
 First request arrives → setup phase:
   1. index.lk is parsed → AST (kept in WarmApp::program)
@@ -4635,8 +4640,9 @@ LOOK_BYTECODE=0 ./look-fcgi --mode http --port 8090 --workers 8 /var/www/myapp/i
 <span class="cm"># the chat service</span>
 LOOK_BYTECODE=1 ./look-fcgi --mode http --port 9001 --workers 8 chat.lk
 
-<span class="cm"># --mode fcgi — FastCGI (via Apache mod_proxy_fcgi) — VM also default here</span>
-./look-fcgi --port 9000 --workers 8</code></pre>
+<span class="cm"># --mode fcgi — FastCGI (via Apache mod_proxy_fcgi) — VM also default here
+# (run from the site's own directory — this working directory is the confinement root)</span>
+cd /var/www/myapp &amp;&amp; ./look-fcgi --port 9000 --workers 8</code></pre>
 
   <div class="callout">
     <p><strong>Your LOOK code doesn't change:</strong> when the VM kicks in, nothing in your .lk files needs changing. Existing scripts run as-is.</p>

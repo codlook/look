@@ -151,7 +151,7 @@ route("404", function() {
 
 | What you want | Binary to use | Command |
 | --- | --- | --- |
-| Production web app (Apache/nginx) | `look-fcgi` | `look-fcgi --port 9000 --workers 8` |
+| Production web app (Apache/nginx) | `look-fcgi` | `cd /var/www/mysite && look-fcgi --port 9000 --workers 8` |
 | WebSocket / SSE / real-time | `look-fcgi --mode http` | `look-fcgi --mode http --port 8090 --workers 4 index.lk` |
 | CLI script / language testing | `lk` | `lk script.lk` |
 | Syntax + undefined-call check (without running) | `lk --check` | `lk --check script.lk` → `OK` or `CHECK ` |
@@ -183,8 +183,9 @@ route("GET", "/", function() {
 # CLI — run directly
 look hello.lk
 
-# FastCGI — behind Apache/Nginx
-look-fcgi --port 9000
+# FastCGI — behind Apache/Nginx (run from the site's own directory — look-fcgi
+# confines every script it serves to this working directory)
+cd /var/www/mysite && look-fcgi --port 9000
 
 # Standalone HTTP (without Apache)
 look-fcgi --mode http --port 8080
@@ -2612,11 +2613,13 @@ Throughput measured before 1.0.20 (the worker-per-connection model is somewhat f
 ### Starting
 
 ```lk
-# Windows — 4 worker threads
-Start-Process "lk-fcgi.exe" -ArgumentList "--port 9000 --workers 4" -WindowStyle Hidden
+# Windows — 4 worker threads; -WorkingDirectory sets the new PROCESS's cwd — Set-Location only
+# changes PowerShell's own, which Start-Process does not inherit
+Start-Process "lk-fcgi.exe" -ArgumentList "--port 9000 --workers 4" -WorkingDirectory "C:\sites\mysite" -WindowStyle Hidden
 
 # Linux systemd
 ExecStart=/opt/look/lk-fcgi --port 9000 --workers 8
+WorkingDirectory=/var/www/mysite
 
 # if workers isn't specified → hardware_concurrency() (at least 2)
 ```
@@ -2624,6 +2627,8 @@ ExecStart=/opt/look/lk-fcgi --port 9000 --workers 8
 ### Architecture
 
 ```lk
+# run from the site's own directory — look-fcgi confines every script it
+# serves to this working directory, fixed once at startup
 look-fcgi --port 9000 --workers N
 
 Each request → a worker thread from the ThreadPool:
@@ -4128,7 +4133,7 @@ LOOK_MAIL_DIR=/var/mail/look
 ### How It Works
 
 ```lk
-# look-fcgi.exe --port 9000
+# run from the site's own directory: look-fcgi.exe --port 9000
 
 First request arrives → setup phase:
   1. index.lk is parsed → AST (kept in WarmApp::program)
@@ -4644,7 +4649,8 @@ LOOK_BYTECODE=0 ./look-fcgi --mode http --port 8090 --workers 8 /var/www/myapp/i
 LOOK_BYTECODE=1 ./look-fcgi --mode http --port 9001 --workers 8 chat.lk
 
 # --mode fcgi — FastCGI (via Apache mod_proxy_fcgi) — VM also default here
-./look-fcgi --port 9000 --workers 8
+# (run from the site's own directory — this working directory is the confinement root)
+cd /var/www/myapp && ./look-fcgi --port 9000 --workers 8
 ```
 
 > **Your LOOK code doesn't change:** when the VM kicks in, nothing in your .lk files needs changing. Existing scripts run as-is.
