@@ -229,6 +229,9 @@ jobs:
           bash tests/session_gc_cgi_test.sh ./build/lk-cgi
           # CGI never read HTTPS: on an HTTPS site the session cookie went out without Secure.
           bash tests/cgi_https_session_test.sh ./build/lk-cgi
+          # lk-cgi wrote the raw PATH_INFO/REQUEST_URI; a route-level guard's request::path()
+          # could disagree with a //path or trailing-slash variant the route itself matched.
+          bash tests/cgi_path_canon_test.sh ./build/lk-cgi
 
       # Oturum + çerez güvenliği ÜÇ MODDA (--mode http, FastCGI, CGI): cookie:: bayrakları, oturum
       # çerezinin Secure'u, 0600/0700, istemcinin seçtiği oturum kimliği, istek başlıkları. CGI üç kez
