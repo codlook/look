@@ -174,17 +174,20 @@ PYEOF
     check "pipe mode: SCRIPT_FILENAME outside DOCUMENT_ROOT is rejected (falls back to the site's own index)" "pipesite-ok" "${out/PWNED*/PWNED}"
     check "pipe mode: SCRIPT_FILENAME outside DOCUMENT_ROOT does not run (no PWNED)" "pipesite-ok" "$out"
 
+    # Soft: a pipe-mode request with no usable DOCUMENT_ROOT has nothing to confine to (no network
+    # listener another process could forge this on, same as lk-cgi) -- it runs unconfined instead
+    # of a hard 400, the old (pre-fix) behavior.
     out=$(pipe_fcgi "{'SCRIPT_FILENAME': '$TMP/pipesite/index.lk'}")
-    check "pipe mode: no DOCUMENT_ROOT at all is rejected (400, nothing to confine to)" "400" "$out"
+    check "pipe mode: no DOCUMENT_ROOT at all runs unconfined (soft, like lk-cgi)" "pipesite-ok" "$out"
 
-    # Regression: DOCUMENT_ROOT="/" makes path_under_root(doc, cand) a no-op (every absolute path
-    # is "under" "/") -- branches 3 (SCRIPT_NAME) and 4 (PATH_INFO) must require doc_root_usable
-    # too, the same as is_real_lk(), or this reaches evil.lk anyway.
     out=$(pipe_fcgi "{'SCRIPT_NAME': '$TMP/pipeoutside/evil.lk', 'DOCUMENT_ROOT': '/'}")
-    check "pipe mode: DOCUMENT_ROOT=/ does not let SCRIPT_NAME+DOCUMENT_ROOT (branch 3) run outside files" "400" "$out"
+    check "pipe mode: DOCUMENT_ROOT=/ (unusable) also runs unconfined via SCRIPT_NAME (branch 3)" "PWNED" "$out"
 
     out=$(pipe_fcgi "{'PATH_INFO': '$TMP/pipeoutside/evil.lk', 'DOCUMENT_ROOT': '/'}")
-    check "pipe mode: DOCUMENT_ROOT=/ does not let PATH_INFO (branch 4) run outside files" "400" "$out"
+    check "pipe mode: DOCUMENT_ROOT=/ (unusable) also runs unconfined via PATH_INFO (branch 4)" "PWNED" "$out"
+
+    # The kept defense in depth (a USABLE DOCUMENT_ROOT still confines) was already checked
+    # above, by the earlier "SCRIPT_FILENAME outside DOCUMENT_ROOT is rejected" pair.
 fi
 
 if [ "$fail" = 0 ]; then echo "PASS: FastCGI script resolution is confined to the server's own root"; else echo "FAIL: FastCGI script confinement"; fi

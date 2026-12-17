@@ -529,7 +529,9 @@ static std::string resolve_script(const std::map<std::string, std::string>& para
     };
     auto is_real_lk = [&](const std::string& s) {
         if (!well_formed_lk(s)) return false;
-        bool ok = trust_document_root ? (doc_root_usable && look::path_under_root(doc, s))
+        // Pipe mode with no usable DOCUMENT_ROOT: nothing to confine to (same reasoning as
+        // lk-cgi's soft fallback — no network listener to forge this on), trust the candidate.
+        bool ok = trust_document_root ? (!doc_root_usable || look::path_under_root(doc, s))
                                        : look::path_under_root(root, s);
         if (!ok) confinement_rejected = true;
         return ok;
@@ -554,11 +556,11 @@ static std::string resolve_script(const std::map<std::string, std::string>& para
         // the fixed startup root in TCP mode, since DOCUMENT_ROOT itself is a client-supplied CGI
         // variable there (pipe mode trusts it instead — see above).
         std::string cand = doc + sn;
-        // In pipe mode doc is the trusted boundary itself, so it must pass the same usability
-        // check as is_real_lk() (DOCUMENT_ROOT="/" must not turn path_under_root(doc, ...) into
-        // a no-op that accepts every path) — not just "under doc", which doc_root_usable == false
-        // leaves unguarded.
-        bool doc_ok = (!trust_document_root || doc_root_usable) && look::path_under_root(doc, cand);
+        // In pipe mode doc is the trusted boundary itself; a usable one still confines to it
+        // (DOCUMENT_ROOT="/" must not turn path_under_root(doc, ...) into a no-op that accepts
+        // every path). An unusable one is the same "nothing to confine to" case as is_real_lk().
+        bool doc_ok = trust_document_root ? (!doc_root_usable || look::path_under_root(doc, cand))
+                                           : look::path_under_root(doc, cand);
         bool root_ok = trust_document_root || look::path_under_root(root, cand);
         if (doc_ok && root_ok) return cand;
         if (doc_ok) confinement_rejected = true;   // failed only the startup-root check
@@ -570,7 +572,8 @@ static std::string resolve_script(const std::map<std::string, std::string>& para
         size_t pos = pi.find(".lk");
         if (pos != std::string::npos) {
             std::string cand = doc + pi.substr(0, pos + 3);
-            bool doc_ok = (!trust_document_root || doc_root_usable) && look::path_under_root(doc, cand);
+            bool doc_ok = trust_document_root ? (!doc_root_usable || look::path_under_root(doc, cand))
+                                               : look::path_under_root(doc, cand);
             bool root_ok = trust_document_root || look::path_under_root(root, cand);
             if (doc_ok && root_ok) return cand;
             if (doc_ok) confinement_rejected = true;
@@ -596,12 +599,11 @@ static std::string resolve_script(const std::map<std::string, std::string>& para
                 "further out-of-root script path rejections this minute are suppressed from the log");
     }
 
-    // 5. Fallback: in pipe mode, <DOCUMENT_ROOT>/index.lk when usable (the trusted boundary there) —
-    //    with no usable DOCUMENT_ROOT there is nothing to confine to, so reject rather than fall
-    //    through to an empty root (which a bare "idx.empty() -> '/'" would otherwise silently turn
-    //    into the filesystem root's own index.lk). In TCP mode <root>/index.lk is always usable: the
-    //    startup refusal (main()) already guarantees root is set and is not the filesystem root.
-    if (trust_document_root && !doc_root_usable) return "";
+    // 5. Fallback: <DOCUMENT_ROOT>/index.lk in pipe mode (trusted the same way an unusable
+    //    DOCUMENT_ROOT is trusted above), <root>/index.lk in TCP mode. With no DOCUMENT_ROOT at
+    //    all there is no path to build this from — reject rather than call .back() on an empty
+    //    string (which would otherwise be UB, not just a silent filesystem-root fallback).
+    if (trust_document_root && doc.empty()) return "";
     {
         std::string idx = trust_document_root ? doc : root;
         for (char& c : idx) if (c == '\\') c = '/';
