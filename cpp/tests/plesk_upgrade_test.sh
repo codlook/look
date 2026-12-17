@@ -152,6 +152,27 @@ out="$(hook app.site.com "$A/index.lk" 3 http 9150 "" "")"; rc=$?
 check "the record is left as it is" '[ "$(cat "$REC")" = "$before" ]'
 check "a unit the panel does not list is named"  '[[ "$out" == *"look-stopped-site-com (stopped.site.com) is NOT managed"* ]]'
 
+echo "== a blank mode field (pre-mode-selection CLI call) upgrades as fcgi, not the new http default =="
+reset_sandbox
+rm -rf /usr/local/psa/var/modules/look-lang
+mkdir -p "$A"; chown site.com_a1:psacln "$A"
+printf 'route("GET", "/", fn() => "a")\n' > "$A/index.lk"
+old_unit app.site.com "$A" 9150   # fcgi-era unit: no --mode http in ExecStart
+# post-install.php reads a pre-mode-selection domains.json record (no "mode" key) through
+# '(string)($d["mode"] ?? "fcgi")' and passes that as this CLI field — an empty field here plays
+# the same "undefined mode" case at the shell layer (enable.sh's own fallback, defense in depth).
+# (look-setup only rewrites domains.json itself when called with no CLI args at all — the
+# "recognise from units" scanning path — so there is no record here to check separately.)
+out="$(hook app.site.com "$A/index.lk" 2 "" 9150 "" "")"; rc=$?
+check "exit 0 (exit $rc)" '[ "$rc" = 0 ]'
+check "the rewritten unit still runs FastCGI, not --mode http" '! grep -q -- "--mode http" "$SYS/look-app-site-com.service"'
+NEEDLE_PHP="(\$d['mode'] ?? 'fcgi')"
+NEEDLE_SH='MODE="${4:-fcgi}"'
+check "post-install.php still defaults a missing mode field to fcgi, not the new http default" \
+    'grep -qF "$NEEDLE_PHP" "$PL/plib/scripts/post-install.php"'
+check "enable.sh's own CLI default (unreachable via the panel, but defense in depth) is still fcgi" \
+    'grep -qF "$NEEDLE_SH" "$PL/htdocs/scripts/enable.sh"'
+
 echo "== an upgrade with a record leaves a stopped site stopped =="
 reset_sandbox
 S=/var/www/vhosts/site.com/stopped.site.com; R=/var/www/vhosts/site.com/oldroot.site.com

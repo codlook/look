@@ -89,7 +89,8 @@ Workspace left sidebar: **Dashboard · Applications · Logs · Documentation**.
 3. Optional: an **Env file** (inside the domain user's home or the document root) and a
    **Memory limit** (`auto` by default: a quarter of the server's memory, at most 1G, at least
    256M; or `512M`, `2G`, `off`).
-4. Pick a mode: **FastCGI** (recommended for production) or **HTTP**.
+4. Pick a mode: **HTTP** (the default for new sites) or **FastCGI** (for shared hosting where
+   the memory limit requires it).
 5. **Add & Start** → within a few seconds it shows as **Running** in the list.
 
 ---

@@ -376,7 +376,7 @@ $icons = [
               <div class="lk-fg"><label>Env file (optional)</label><input type="text" id="lkFenv" placeholder="/var/www/vhosts/.../.look.env"></div>
               <div class="lk-fg"><label>Workers</label><input type="number" id="lkFwork" value="4" min="1" max="64"></div>
               <div class="lk-fg"><label>Memory limit</label><input type="text" id="lkFmem" value="auto" placeholder="auto, 512M, 2G, off" title="Most memory the site may use (systemd MemoryMax). auto: a quarter of the server's memory, at most 1G. LOOK stops a request that would go over it instead of letting the site be killed."></div>
-              <div class="lk-fg"><label>Mode</label><select id="lkFmode"><option value="fcgi">FastCGI</option><option value="http">HTTP</option></select></div>
+              <div class="lk-fg"><label>Mode</label><select id="lkFmode"><option value="http" selected>HTTP</option><option value="fcgi">FastCGI</option></select></div>
               <div class="lk-fg"><label>Port</label><input type="number" id="lkFport" value="9100" min="1025" max="65535"></div>
               <div class="lk-fg lk-fg-btn"><button class="lk-btn lk-btn-primary" id="lkAddBtn" onclick="lkAdd()">Add &amp; Start</button></div>
             </div>
@@ -485,8 +485,8 @@ route("404", fn() =&gt; response::error(404, "Not found"))</code></pre>
 
           <h3>Modes</h3>
           <div class="lk-kv">
-            <span class="k">FastCGI</span><span class="v">Via Apache mod_proxy_fcgi — recommended for production</span>
-            <span class="k">HTTP</span><span class="v">Direct HTTP port — nginx/Apache reverse proxy</span>
+            <span class="k">HTTP</span><span class="v">Direct HTTP port behind the reverse proxy Plesk already runs — the default for new sites</span>
+            <span class="k">FastCGI</span><span class="v">Via Apache mod_proxy_fcgi — for shared hosting where the memory limit requires it</span>
             <span class="k">Workers</span><span class="v">Number of concurrent request-handling processes (recommended: CPU cores)</span>
           </div>
 
@@ -723,7 +723,7 @@ function lkEdit(data){
   document.getElementById('lkESvc').value=data.svc;document.getElementById('lkEDom').value=data.domain;
   document.getElementById('lkEScript').value=data.script;document.getElementById('lkEEnv').value=data.env||'';
   document.getElementById('lkEWork').value=data.workers;
-  document.getElementById('lkEMode').value=data.mode;document.getElementById('lkEPort').value=data.port;
+  document.getElementById('lkEMode').value=data.mode||'fcgi';document.getElementById('lkEPort').value=data.port;
   document.getElementById('lkEMem').value=data.memory||'auto';
   document.getElementById('lkEditLog').style.display='none';document.getElementById('lkModal').classList.add('open');
 }

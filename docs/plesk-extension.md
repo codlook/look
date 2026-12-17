@@ -244,8 +244,9 @@ look-lang-plesk.zip
 enable.sh <domain> <script> <workers> <mode> <port> [<env-file> [<memory>]]
 ```
 
-- `<mode>`: `fcgi` (default) or `http`. See the FastCGI-mode caveat under Architecture above —
-  on a shared server, prefer `http`.
+- `<mode>`: `fcgi` or `http`. The panel's Add form preselects `http` for new sites; the CLI
+  default stays `fcgi` (the panel always passes it explicitly, so this only matters for a direct
+  call). See the FastCGI-mode caveat under Architecture above — on a shared server, prefer `http`.
 - `<port>`: 1024–65535 (the service does not run as root, so it cannot open a lower port).
 - `<script>`: must be inside the domain's document root, under `/var/www/vhosts`.
 - `<env-file>`: optional; inside the domain user's home or the document root, readable by that
