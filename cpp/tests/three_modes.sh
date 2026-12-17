@@ -16,8 +16,15 @@
 #   tm_stop
 TM_LKF="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 TM_CGI="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
-TM_APP="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
+TM_APP_SRC="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
 TM="$(mktemp -d)"; mkdir -m 700 "$TM/s"
+# The app file is copied INTO $TM rather than used from its own (unrelated) mktemp path: FastCGI's
+# script-resolution root is the server's own working directory (fixed at startup, confined against
+# SCRIPT_FILENAME/PATH_TRANSLATED), set to $TM below via `cd "$TM"`. An app file living in a
+# sibling tmp directory would be outside that root and get rejected — a test-fixture artifact, not
+# a real deployment shape (there, the Action-directive script lives under the site's own root).
+cp "$TM_APP_SRC" "$TM/app.lk"
+TM_APP="$TM/app.lk"
 TM_P=${TM_P:-7681}; TM_FP=${TM_FP:-7682}
 TM_MODES="http fcgi cgi"
 tm_hpid=""; tm_fpid=""; TM_ENV=()
@@ -82,7 +89,11 @@ tm_req() {
         curl "${a[@]}" "http://127.0.0.1:$TM_P$path" >/dev/null; tr -d '\r' < "$TM/h" > "$TM/h2"; mv "$TM/h2" "$TM/h"
         head -1 "$TM/h" | awk '{print $2}' ;;
     fcgi|cgi)
-        local kv=(REQUEST_METHOD="$m" REQUEST_URI="$path" SCRIPT_FILENAME="$TM_APP" HTTP_HOST="127.0.0.1")
+        # DOCUMENT_ROOT=$TM: lk-cgi confines SCRIPT_FILENAME/PATH_TRANSLATED to it (not in RFC
+        # 3875's own list, but Apache and nginx set it); lk-fcgi's TCP-mode confinement ignores
+        # it (its root is the process's own cwd, set to $TM by tm_start below) but sending it
+        # is harmless.
+        local kv=(REQUEST_METHOD="$m" REQUEST_URI="$path" SCRIPT_FILENAME="$TM_APP" DOCUMENT_ROOT="$TM" HTTP_HOST="127.0.0.1")
         [ -n "$ck" ] && kv+=(HTTP_COOKIE="$ck"); [ $https = 1 ] && kv+=(HTTPS=on)
         [ -n "$body" ] && kv+=(CONTENT_TYPE=application/x-www-form-urlencoded)
         for h in "${hdrs[@]}"; do

@@ -123,7 +123,7 @@ req() {
         [ -n "$ct" ] && pa+=(CONTENT_TYPE="$ct"); [ -n "$org" ] && pa+=(HTTP_ORIGIN="$org")
         BODY="$bf" python3 "$T/fcgi.py" $FP "${pa[@]}" > "$T/raw" 2>/dev/null; split_raw ;;
     cgi)
-        local ev=(REQUEST_METHOD="$m" REQUEST_URI="$path" PATH_INFO="$path" SCRIPT_FILENAME="$T/app.lk"
+        local ev=(REQUEST_METHOD="$m" REQUEST_URI="$path" PATH_INFO="$path" SCRIPT_FILENAME="$T/app.lk" DOCUMENT_ROOT="$T"
                   GATEWAY_INTERFACE=CGI/1.1 HTTP_HOST="cgi.example" LOOK_SESSION_DIR="$T/s" LOOK_SECRET=$S1)
         [ -n "$ck" ] && ev+=(HTTP_COOKIE="$ck"); [ -n "$xt" ] && ev+=(HTTP_X_CSRF_TOKEN="$xt")
         [ -n "$ct" ] && ev+=(CONTENT_TYPE="$ct"); [ -n "$org" ] && ev+=(HTTP_ORIGIN="$org")
@@ -230,11 +230,11 @@ is "FastCGI: a host with a path is not a host" "$(python3 "$T/fcgi.py" $FP REQUE
 is "FastCGI: a host with @ is not a host"      "$(python3 "$T/fcgi.py" $FP REQUEST_METHOD=GET REQUEST_URI=/info SCRIPT_FILENAME="$T/app.lk" HTTP_HOST=a@b | tr -d '\r' | sed '1,/^$/d')" "http|"
 is "FastCGI: HTTPS=on and HTTP_HOST" "$(python3 "$T/fcgi.py" $FP REQUEST_METHOD=GET REQUEST_URI=/info SCRIPT_FILENAME="$T/app.lk" HTTPS=on HTTP_HOST=Site.Example:8443 | tr -d '\r' | sed '1,/^$/d')" "https|site.example:8443"
 is "FastCGI: X-Forwarded-Host from the client is ignored" "$(python3 "$T/fcgi.py" $FP REQUEST_METHOD=GET REQUEST_URI=/info SCRIPT_FILENAME="$T/app.lk" HTTP_HOST=site.example HTTP_X_FORWARDED_HOST=evil.example HTTP_X_FORWARDED_PROTO=https | tr -d '\r' | sed '1,/^$/d')" "http|site.example"
-cg() { (cd "$T" && env -i PATH=/usr/bin:/bin REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" PATH_INFO=/info REQUEST_URI=/info \
+cg() { (cd "$T" && env -i PATH=/usr/bin:/bin REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" DOCUMENT_ROOT="$T" PATH_INFO=/info REQUEST_URI=/info \
         GATEWAY_INTERFACE=CGI/1.1 LOOK_SESSION_DIR="$T/s" LOOK_SECRET=$S1 "$@" "$CGI" 2>/dev/null) | tr -d '\r' | sed '1,/^$/d'; }
 is "CGI: HTTPS=on and HTTP_HOST"    "$(cg HTTPS=on HTTP_HOST=Site.Example)" "https|site.example"
 printf 'route("GET", "/s", function() { session::start(); return response::text("s"); })\n' > "$T/sess.lk"
-sc=$(cd "$T" && env -i PATH=/usr/bin:/bin REQUEST_METHOD=GET SCRIPT_FILENAME="$T/sess.lk" PATH_INFO=/s REQUEST_URI=/s \
+sc=$(cd "$T" && env -i PATH=/usr/bin:/bin REQUEST_METHOD=GET SCRIPT_FILENAME="$T/sess.lk" DOCUMENT_ROOT="$T" PATH_INFO=/s REQUEST_URI=/s \
      GATEWAY_INTERFACE=CGI/1.1 LOOK_SESSION_DIR="$T/s" LOOK_SECRET=$S1 HTTPS=on "$CGI" 2>/dev/null | tr -d '\r' | grep -i '^set-cookie: LOOK_SESSION=')
 [[ "$sc" == *Secure* ]] && ok "CGI with HTTPS=on: the session cookie has Secure" || bad "CGI over HTTPS: session cookie without Secure: $sc"
 

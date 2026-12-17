@@ -7,9 +7,15 @@
 //      Apache httpd.conf:
 //        FcgidWrapper "C:/xampp/cgi-bin/look-fcgi.exe" .lk
 //        AddHandler fcgid-script .lk
+//      Security note: this process trusts the CGI variables (DOCUMENT_ROOT etc.) it is given on
+//      fd 0 the way lk-cgi trusts them — it assumes the web server, and only the web server,
+//      is on the other end. Whatever spawns this process (Apache/mod_fcgid) must own that fd
+//      exclusively; it must not be a socket or pipe another local user/process could write to.
 //
 //   2. TCP (mod_proxy_fcgi — PHP-FPM model, works everywhere):
-//      look-fcgi.exe --port 9000
+//      run from the site's own directory: this directory is the confinement root (see
+//      resolve_script()/main() below), fixed once at startup.
+//      cd /var/www/mysite && look-fcgi.exe --port 9000
 //      Apache httpd.conf:
 //        ProxyPassMatch "^/(.*\.lk.*)$" "fcgi://127.0.0.1:9000/$1"
 //      Nginx:
@@ -21,6 +27,7 @@
 #define LOOK_VERSION "1.0.0"   // fallback; normally CMake compile-def provides it (single source)
 #endif
 #include <ctime>
+#include <chrono>
 #include "look/fcgi.h"
 #include "look/json_str_parse.h"
 #include "look/shutdown.h"     // graceful shutdown (SIGTERM/SIGINT)
@@ -470,7 +477,26 @@ static std::string build_error_response(int status, const std::string& title,
 //   * one request's header (X-Secret) was visible in later requests' env("HTTP_X_SECRET").
 // The request's information is read with request::; env() is configuration (.env + process environment).
 
-static std::string resolve_script(const std::map<std::string, std::string>& params) {
+// The trusted confinement root for every branch below — fixed ONCE at process startup (see
+// main(), g_fcgi_script_root), never from a request. SCRIPT_NAME/PATH_INFO/DOCUMENT_ROOT and even
+// PATH_TRANSLATED/SCRIPT_FILENAME are CGI variables a FastCGI client supplies on the wire; in the
+// standard deployment (Apache/nginx) the front end sets them, but anyone who can open a TCP
+// connection to the FastCGI port (same host, or the network if LOOK_FCGI_BIND is non-loopback)
+// can send arbitrary values claiming to be the front end — a doc-root check alone is not a fix
+// when the "doc root" is itself one of those attacker-supplied values. Confining every candidate
+// to the single root fixed at startup (the process's working directory — see main()) closes
+// that: a value pointing outside it is rejected regardless of which CGI variable carried it.
+//
+// trust_document_root: true only in stdin/stdout ("pipe") mode (mod_fcgid/FcgidWrapper). LOOK
+// opens no TCP listener there: this process is identified purely by tcp_port <= 0 (no --port
+// given) — there is no --socket option, no systemd socket activation, nothing else LOOK itself
+// listens on. Fd 0 is whatever the parent handed down; LOOK trusts it the way lk-cgi trusts its
+// own environment (a fresh process per request, the web server sets it up). That trust is only
+// as good as whoever controls fd 0 — see the security note at the top of this file. There,
+// DOCUMENT_ROOT is used directly (as in cgi_main.cpp) instead of the fixed startup root: the
+// startup root is the process's cwd, which mod_fcgid does not promise equals the document root.
+static std::string resolve_script(const std::map<std::string, std::string>& params,
+                                   const std::string& root, bool trust_document_root) {
     auto get = [&](const std::string& k) {
         auto it = params.find(k); return it != params.end() ? it->second : "";
     };
@@ -483,13 +509,30 @@ static std::string resolve_script(const std::map<std::string, std::string>& para
                s.find("..\\") == std::string::npos &&
                !(s.size() >= 2 && s.substr(s.size() - 2) == "..");
     };
+    std::string doc = get("DOCUMENT_ROOT");
+    // DOCUMENT_ROOT resolving to the filesystem root makes path_under_root(doc, ...) a no-op —
+    // every absolute path is "under" "/" (same gap cgi_main.cpp closed for lk-cgi).
+    bool doc_root_usable = trust_document_root && !doc.empty() && [&] {
+        std::error_code ec;
+        fs::path dr = fs::weakly_canonical(fs::absolute(fs::path(doc), ec), ec);
+        return !ec && dr != dr.root_path();
+    }();
+
+    // A candidate that is a well-formed .lk path (no traversal) but gets rejected ONLY by the
+    // confinement check — as opposed to simply not being one of these CGI variables at all — is
+    // worth a trace: it is the shape of an actual attempt, not ordinary traffic. Logged once,
+    // outside the lambda, so one request logs at most one line regardless of how many branches it hits.
+    bool confinement_rejected = false;
+    auto well_formed_lk = [&](const std::string& s) {
+        return !s.empty() && s.rfind("proxy:", 0) != 0 && s.rfind("fcgi:", 0) != 0 &&
+               no_traversal(s) && s.size() > 3 && s.substr(s.size() - 3) == ".lk";
+    };
     auto is_real_lk = [&](const std::string& s) {
-        // exclude fake paths like proxy:fcgi://...
-        if (s.empty()) return false;
-        if (s.rfind("proxy:", 0) == 0) return false;
-        if (s.rfind("fcgi:",  0) == 0) return false;
-        if (!no_traversal(s)) return false;   // ".." traversal → reject
-        return s.size() > 3 && s.substr(s.size() - 3) == ".lk";
+        if (!well_formed_lk(s)) return false;
+        bool ok = trust_document_root ? (doc_root_usable && look::path_under_root(doc, s))
+                                       : look::path_under_root(root, s);
+        if (!ok) confinement_rejected = true;
+        return ok;
     };
 
     // 1. PATH_TRANSLATED — in CGI Action directive mode the real path arrives
@@ -502,15 +545,23 @@ static std::string resolve_script(const std::map<std::string, std::string>& para
 
     // 3. DOCUMENT_ROOT + SCRIPT_NAME — in mod_proxy_fcgi RewriteRule [P] mode
     //    example: SCRIPT_NAME=/index.lk, DOCUMENT_ROOT=C:/xampp/htdocs
-    std::string doc = get("DOCUMENT_ROOT");
     std::string sn  = get("SCRIPT_NAME");
     if (!doc.empty() && !sn.empty() && no_traversal(sn) &&
         sn.size() > 3 && sn.substr(sn.size()-3) == ".lk") {
         // CANONICAL GATE: LOOK builds the doc+sn path, Apache does not touch the file (mod_proxy_fcgi
         // [P]) → SymLinksIfOwnerMatch is not applied. The string no_traversal cannot see a symlink;
-        // weakly_canonical resolves symlink+".." and rejects a candidate that leaves the doc root (multi-tenant).
+        // weakly_canonical resolves symlink+".." and rejects a candidate that leaves the doc root — AND
+        // the fixed startup root in TCP mode, since DOCUMENT_ROOT itself is a client-supplied CGI
+        // variable there (pipe mode trusts it instead — see above).
         std::string cand = doc + sn;
-        if (look::path_under_root(doc, cand)) return cand;
+        // In pipe mode doc is the trusted boundary itself, so it must pass the same usability
+        // check as is_real_lk() (DOCUMENT_ROOT="/" must not turn path_under_root(doc, ...) into
+        // a no-op that accepts every path) — not just "under doc", which doc_root_usable == false
+        // leaves unguarded.
+        bool doc_ok = (!trust_document_root || doc_root_usable) && look::path_under_root(doc, cand);
+        bool root_ok = trust_document_root || look::path_under_root(root, cand);
+        if (doc_ok && root_ok) return cand;
+        if (doc_ok) confinement_rejected = true;   // failed only the startup-root check
     }
 
     // 4. Resolve .lk from PATH_INFO (Apache Action + PATH_INFO model)
@@ -519,22 +570,45 @@ static std::string resolve_script(const std::map<std::string, std::string>& para
         size_t pos = pi.find(".lk");
         if (pos != std::string::npos) {
             std::string cand = doc + pi.substr(0, pos + 3);
-            if (look::path_under_root(doc, cand)) return cand;   // canonical gate (symlink)
+            bool doc_ok = (!trust_document_root || doc_root_usable) && look::path_under_root(doc, cand);
+            bool root_ok = trust_document_root || look::path_under_root(root, cand);
+            if (doc_ok && root_ok) return cand;
+            if (doc_ok) confinement_rejected = true;
         }
     }
 
-    // 5. Fallback: DOCUMENT_ROOT/index.lk — all requests arriving via RewriteRule [P]:
-    //    REQUEST_URI is passed to WebContext for routing, the script is always index.lk
-    if (!doc.empty()) {
-        std::string idx = doc;
-        // Windows: normalize backslashes
+    if (confinement_rejected) {
+        // Capped at a few lines per minute: the message itself carries no attacker-controlled data
+        // (no injection risk), but an uncapped WARN per rejected request lets a flood fill the log.
+        static std::mutex log_mtx;
+        static int count_this_minute = 0;
+        static std::chrono::steady_clock::time_point window_start = std::chrono::steady_clock::now();
+        constexpr int MAX_PER_MINUTE = 5;
+        std::lock_guard<std::mutex> lk(log_mtx);
+        auto now = std::chrono::steady_clock::now();
+        if (now - window_start >= std::chrono::minutes(1)) { window_start = now; count_this_minute = 0; }
+        if (++count_this_minute <= MAX_PER_MINUTE)
+            look::Logger::instance().log(look::LogLevel::LOG_WARN, "FCGI",
+                "a request's script path resolved outside the server's own root — falling back to index.lk "
+                "(PATH_TRANSLATED/SCRIPT_FILENAME/SCRIPT_NAME+DOCUMENT_ROOT pointed elsewhere)");
+        else if (count_this_minute == MAX_PER_MINUTE + 1)
+            look::Logger::instance().log(look::LogLevel::LOG_WARN, "FCGI",
+                "further out-of-root script path rejections this minute are suppressed from the log");
+    }
+
+    // 5. Fallback: in pipe mode, <DOCUMENT_ROOT>/index.lk when usable (the trusted boundary there) —
+    //    with no usable DOCUMENT_ROOT there is nothing to confine to, so reject rather than fall
+    //    through to an empty root (which a bare "idx.empty() -> '/'" would otherwise silently turn
+    //    into the filesystem root's own index.lk). In TCP mode <root>/index.lk is always usable: the
+    //    startup refusal (main()) already guarantees root is set and is not the filesystem root.
+    if (trust_document_root && !doc_root_usable) return "";
+    {
+        std::string idx = trust_document_root ? doc : root;
         for (char& c : idx) if (c == '\\') c = '/';
         if (idx.back() != '/') idx += '/';
         idx += "index.lk";
         return idx;
     }
-
-    return "";
 }
 
 // Fill WebContext from FCGI params (independent of env vars)
@@ -598,6 +672,11 @@ bool look_http_engine_ensure(const std::string& script_path, std::string& err);
 void look_app_dispatch(look::WebContext& web, std::ostringstream& output,
                        const std::string& prof_path);
 
+// Set once in main() before the FastCGI accept loop starts (TCP or pipe mode) — see resolve_script().
+static std::string g_fcgi_script_root;
+// true only in pipe mode — see resolve_script()'s trust_document_root parameter.
+static bool g_fcgi_trust_document_root = false;
+
 static void handle_request(look::FcgiRequest& req, look::FcgiConn& conn) {
     // Built-in health endpoint — no LOOK context, no script needed
     {
@@ -621,7 +700,7 @@ static void handle_request(look::FcgiRequest& req, look::FcgiConn& conn) {
         }
     }
 
-    std::string script_path = resolve_script(req.params);
+    std::string script_path = resolve_script(req.params, g_fcgi_script_root, g_fcgi_trust_document_root);
     if (script_path.empty()) {
         conn.write_stdout(req.id, build_error_response(400, "Bad Request", "No script."));
         conn.end_request(req.id, 1);
@@ -826,6 +905,45 @@ int main(int argc, char* argv[]) {
         const char* env = std::getenv("LOOK_DB_POOL_SIZE");
         int pool_sz = (env && env[0]) ? std::max(1, std::min(std::atoi(env), 256)) : 0;
         look::set_db_pool_size(pool_sz);
+    }
+
+    // FastCGI script confinement root (resolve_script()): fixed ONCE here, from the process's
+    // working directory — never from a per-request CGI variable. Every documented TCP-mode
+    // deployment (the systemd template, the Plesk extension's enable.sh) sets WorkingDirectory=
+    // to the site's actual document root; using that instead of dirname(--script) matters because
+    // --script can legitimately sit in a SUBDIRECTORY of the site (e.g. an app under
+    // httpdocs/app/index.lk while DOCUMENT_ROOT stays httpdocs) — confining to --script's own
+    // directory would then be narrower than the real site root and reject requests Apache's
+    // DOCUMENT_ROOT+SCRIPT_NAME (branch 3) legitimately sends for other .lk files under the site.
+    //
+    // This whole TCP-mode root exists because a FastCGI TCP port has no authentication: any
+    // process that can connect to it can forge DOCUMENT_ROOT/SCRIPT_NAME/etc. Pipe mode
+    // (stdin/stdout, mod_fcgid/FcgidWrapper, see the tcp_port <= 0 branch below) has no such
+    // listener — Apache spawns and feeds this process itself — so it trusts DOCUMENT_ROOT the
+    // way lk-cgi does instead (g_fcgi_trust_document_root), and does not need this root or its
+    // filesystem-root refusal: mod_fcgid does not promise its cwd equals the site's doc root, so
+    // enforcing this check there could refuse to start the documented Windows/XAMPP deployment.
+    if (tcp_port > 0) {
+        std::error_code ec;
+        fs::path root = fs::weakly_canonical(fs::current_path(ec), ec);
+        if (ec) root = fs::current_path();
+        // A root at the filesystem root (no --script given, and the working directory was never
+        // set — e.g. a systemd unit missing WorkingDirectory=) makes the confinement in
+        // resolve_script() a no-op: every absolute path is "under" "/". Refuse to start rather
+        // than run unconfined and silent about it.
+        if (root == root.root_path()) {
+            std::cerr << "Error: LOOK could not start: the FastCGI script root resolved to \""
+                      << root.string() << "\" (the filesystem root) — set the process's working "
+                         "directory to the site's own directory (systemd WorkingDirectory=, or cd first).\n";
+            look::Logger::instance().log(look::LogLevel::LOG_ERROR, "FCGI",
+                "could not start: script root is the filesystem root (" + root.string() + ")");
+            return 1;
+        }
+        g_fcgi_script_root = root.string();
+        look::Logger::instance().log(look::LogLevel::LOG_INFO, "FCGI",
+            "FastCGI script root: " + g_fcgi_script_root);
+    } else {
+        g_fcgi_trust_document_root = true;
     }
 
     if (tcp_port > 0) {

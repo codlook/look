@@ -15,7 +15,7 @@ mkdir -m 700 "$T/s"
 printf 'route("GET", "/s", function() { session::start(); return response::text("s"); })\n' > "$T/app.lk"
 fail=0
 run() {   # run [env...] → the response headers and stderr
-    (cd "$T" && env -i PATH=/usr/bin:/bin LOOK_SECRET="$LOOK_SECRET" REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" PATH_INFO=/s REQUEST_URI=/s \
+    (cd "$T" && env -i PATH=/usr/bin:/bin LOOK_SECRET="$LOOK_SECRET" REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" DOCUMENT_ROOT="$T" PATH_INFO=/s REQUEST_URI=/s \
         GATEWAY_INTERFACE=CGI/1.1 LOOK_SESSION_DIR="$T/s" "$@" "$CGI" 2>&1) | tr -d '\r'
 }
 check() {   # check <name> <want Secure: yes|no> [env...]

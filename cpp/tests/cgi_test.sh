@@ -21,7 +21,7 @@ req() {
     local raw
     # MSYS2_ENV_CONV_EXCL: Git Bash (Windows) would turn PATH_INFO=/u/42 into a Windows path.
     raw="$(cd "$TMP" && printf '%s' "$data" | env -i PATH="$PATH" APP_ENV=development MSYS2_ENV_CONV_EXCL="PATH_INFO;REQUEST_URI" \
-        REQUEST_METHOD="$method" SCRIPT_FILENAME="$TMP/$script" PATH_INFO="$path" REQUEST_URI="$path${query:+?$query}" \
+        REQUEST_METHOD="$method" SCRIPT_FILENAME="$TMP/$script" DOCUMENT_ROOT="$TMP" PATH_INFO="$path" REQUEST_URI="$path${query:+?$query}" \
         QUERY_STRING="$query" CONTENT_TYPE="application/json" CONTENT_LENGTH="${#data}" \
         GATEWAY_INTERFACE="CGI/1.1" "$CGI" 2>/dev/null | tr -d '\r')"
     hdrs="$(printf '%s\n' "$raw" | sed '/^$/q')"
@@ -86,7 +86,7 @@ if [ "${status:-200}" -ge 500 ] && echo "$body" | grep -q 'the result of array::
 else bad "vm rule: status=$status body=[$body]"; fi
 
 # a request that succeeds writes nothing on stderr (Apache's error log): no start-up banner per request
-err="$(cd "$TMP" && env -i PATH="$PATH" MSYS2_ENV_CONV_EXCL="PATH_INFO;REQUEST_URI" REQUEST_METHOD=GET SCRIPT_FILENAME="$TMP/app.lk" PATH_INFO=/ REQUEST_URI=/ \
+err="$(cd "$TMP" && env -i PATH="$PATH" MSYS2_ENV_CONV_EXCL="PATH_INFO;REQUEST_URI" REQUEST_METHOD=GET SCRIPT_FILENAME="$TMP/app.lk" DOCUMENT_ROOT="$TMP" PATH_INFO=/ REQUEST_URI=/ \
        GATEWAY_INTERFACE="CGI/1.1" "$CGI" 2>&1 >/dev/null)"
 [ -z "$err" ] && ok "a request that succeeds writes nothing on stderr (Apache's error log)" || bad "stderr: [$(echo "$err" | head -3)]"
 

@@ -18,7 +18,7 @@ cat > "$T/app.lk" <<'LK'
 route("GET", "/csrf", function() { session::start(); session::set("csrf", "token"); return response::text("ok") })
 LK
 req() {   # a CGI request (with the environment Apache gives); output = the response
-    (cd "$T" && exec env -i PATH=/usr/bin:/bin LOOK_SECRET="$LOOK_SECRET" REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" PATH_INFO=/csrf \
+    (cd "$T" && exec env -i PATH=/usr/bin:/bin LOOK_SECRET="$LOOK_SECRET" REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" DOCUMENT_ROOT="$T" PATH_INFO=/csrf \
         REQUEST_URI=/csrf GATEWAY_INTERFACE=CGI/1.1 LOOK_SESSION_DIR="$T/s" LOOK_SESSION_TTL="$TTL" "$CGI" 2>/dev/null)
 }
 files() { find "$T/s" -name 'look_sess_*' | wc -l; }
@@ -45,7 +45,7 @@ else echo "  FAIL CGI: $before files after 300 requests, still $after after the 
   && find . -name 'look_sess_*' -exec touch -d '1 hour ago' {} + && touch -d '1 hour ago' .gc-stamp )
 mkfifo "$T/out"
 s=$(date +%s%N)
-( cd "$T" && exec env -i PATH=/usr/bin:/bin LOOK_SECRET="$LOOK_SECRET" REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" PATH_INFO=/csrf \
+( cd "$T" && exec env -i PATH=/usr/bin:/bin LOOK_SECRET="$LOOK_SECRET" REQUEST_METHOD=GET SCRIPT_FILENAME="$T/app.lk" DOCUMENT_ROOT="$T" PATH_INFO=/csrf \
     REQUEST_URI=/csrf GATEWAY_INTERFACE=CGI/1.1 LOOK_SESSION_DIR="$T/s" LOOK_SESSION_TTL="$TTL" "$CGI" > "$T/out" 2>/dev/null ) & cp=$!
 cat "$T/out" > "$T/body"; eof=$(( ($(date +%s%N) - s) / 1000000 ))
 wait $cp; done_ms=$(( ($(date +%s%N) - s) / 1000000 ))

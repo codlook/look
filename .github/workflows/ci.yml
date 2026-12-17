@@ -2087,6 +2087,18 @@ jobs:
           cd cpp
           bash tests/upgrade_guard_test.sh build/lk-fcgi 7772
 
+      - name: "FastCGI script resolution is confined to the server's own root"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/fcgi_script_confinement_test.sh build/lk-fcgi 7918
+
+      - name: "refused WS/SSE requests do not leak or double-release the per-IP slot"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/upgrade_refuse_slot_test.sh build/lk-fcgi 7924
+
       # runtime::stats() observability counters — request_count/errors_5xx/latency/db_pool.
       # request_count was once broken to 0 on the web (setup interpreter vs VM path). Self-discriminating
       # delta assertions: if a counter is broken into a no-op the value stays flat → RED (sabotage→0 delta verified).

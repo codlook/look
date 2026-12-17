@@ -72,6 +72,13 @@ static void send_error(int status, const std::string& title, const std::string& 
 
 #include "look/path_guard.h"   // canonical symlink/traversal gate (a string check is not enough)
 
+// Unlike lk-fcgi, lk-cgi has no network listener another process can connect to and impersonate
+// the web server on: Apache execs a FRESH lk-cgi process per request with the environment IT sets
+// (true CGI), so DOCUMENT_ROOT here is trustworthy the way a per-request FastCGI variable is not.
+// When it is set, confine PATH_TRANSLATED/SCRIPT_FILENAME to it too (closing the same missing-
+// containment pattern as fcgi_main.cpp's resolve_script, defense-in-depth); the process's working
+// directory is NOT used as the root — Apache's Action directive execs the handler from its own
+// cgi-bin, not from the site's doc root, so a cwd-based root would reject legitimate requests.
 static std::string resolve_script(int argc, char* argv[]) {
     // Path traversal rejection — the resolved .lk derives from client-influenced CGI envs and
     // is executed by LOOK as CODE; ".." escaping the doc root would allow arbitrary
@@ -81,17 +88,35 @@ static std::string resolve_script(int argc, char* argv[]) {
                s.find("..\\") == std::string::npos &&
                !(s.size() >= 2 && s.substr(s.size() - 2) == "..");
     };
-    auto ends_lk = [&](const char* s) -> bool {
-        if (!s || !*s) return false;
-        std::string str(s);
-        if (!no_traversal(str)) return false;
-        return str.size() > 3 && str.substr(str.size() - 3) == ".lk";
-    };
-
     const char* path_translated = std::getenv("PATH_TRANSLATED");
     const char* script_filename = std::getenv("SCRIPT_FILENAME");
     const char* path_info       = std::getenv("PATH_INFO");
     const char* document_root   = std::getenv("DOCUMENT_ROOT");
+
+    // DOCUMENT_ROOT resolving to the filesystem root makes path_under_root(document_root, ...) a
+    // no-op — every absolute path is "under" "/". A real web server would not set it that way,
+    // but reject it rather than confine to nothing.
+    bool doc_root_usable = document_root && *document_root && [&] {
+        std::error_code ec;
+        fs::path dr = fs::weakly_canonical(fs::absolute(fs::path(document_root), ec), ec);
+        return !ec && dr != dr.root_path();
+    }();
+
+    auto ends_lk = [&](const char* s) -> bool {
+        if (!s || !*s) return false;
+        std::string str(s);
+        if (!no_traversal(str)) return false;
+        if (str.size() <= 3 || str.substr(str.size() - 3) != ".lk") return false;
+        // CANONICAL GATE: PATH_TRANSLATED/SCRIPT_FILENAME is a real CGI invocation; DOCUMENT_ROOT
+        // is not in RFC 3875's own meta-variable list, but Apache and nginx (fastcgi_params) set
+        // it. Without a usable one, lk-cgi has no network listener another process could forge
+        // this on — a fresh process per real CGI request, env set by the web server — so there is
+        // no exploit here the way there was in lk-fcgi's TCP mode; trust the candidate rather than
+        // break a CGI setup that never sent DOCUMENT_ROOT. When DOCUMENT_ROOT is usable, confine
+        // to it (defense in depth).
+        if (!doc_root_usable) return true;
+        return look::path_under_root(document_root, str);
+    };
 
     if (ends_lk(path_translated)) return path_translated;
     if (ends_lk(script_filename)) return script_filename;

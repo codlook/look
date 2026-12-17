@@ -72,9 +72,10 @@ APACHECONF
 grep -q "^LoadModule rewrite_module" /etc/httpd/conf.modules.d/*.conf 2>/dev/null || \
     echo "LoadModule rewrite_module modules/mod_rewrite.so" >> /etc/httpd/conf.d/look.conf
 
-# start look-fcgi
+# start look-fcgi — run from the site's own DocumentRoot: look-fcgi confines every script
+# it serves to its working directory at startup, fixed once, never per request
 echo "--- starting look-fcgi ---"
-/usr/local/bin/look-fcgi --port 9000 &
+(cd /var/www/html && /usr/local/bin/look-fcgi --port 9000) &
 sleep 2
 
 # start httpd
