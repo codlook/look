@@ -363,6 +363,8 @@ void VM::dispatch_routes(const std::string& method, const std::string& path) {
                 try { call_closure(*mw, {}); }
                 catch (const RouteStopException&) { stopped = true; break; }
             }
+            // Every guard let the request through: only now does it become a connection.
+            if (!stopped && open_connection_ && (m == "WS" || m == "SSE")) stopped = !open_connection_();
             if (!stopped) {
                 // route parameters are passed to the handler BY NAME (look/route_params.h).
                 std::vector<Value> named_args;

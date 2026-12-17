@@ -208,9 +208,9 @@ void WebContext::init_from_cgi() {
             size_t lk = pi_str.find(".lk");
             if (lk != std::string::npos) {
                 size_t slash = pi_str.find('/', lk + 3);
-                path = (slash != std::string::npos) ? pi_str.substr(slash) : "/";
+                set_request_path((slash != std::string::npos) ? pi_str.substr(slash) : "/");
             } else {
-                path = pi_str;
+                set_request_path(pi_str);
             }
         } else {
             // Mode 2: FastCGI (mod_proxy_fcgi RewriteRule [P]) — use REQUEST_URI
@@ -232,9 +232,9 @@ void WebContext::init_from_cgi() {
                     if (sn_is_lk && uri.rfind(script_name, 0) == 0)
                         uri = uri.substr(script_name.size());
                 }
-                path = uri.empty() ? "/" : uri;
+                set_request_path(uri);
             } else {
-                path = "/";
+                set_request_path("/");
             }
         }
     }

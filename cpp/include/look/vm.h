@@ -78,6 +78,9 @@ public:
     void set_web_context(WebContext* ctx);
     void set_ws_connection(std::shared_ptr<WsConnection> ws);
     void set_sse_connection(std::shared_ptr<SseConnection> sse);
+    // A WS/SSE request is not a connection until its guards let it through: dispatch calls this after the
+    // route middlewares and before the handler; it does the handshake and sets the connection. false = not opened.
+    void set_connection_opener(std::function<bool()> open) { open_connection_ = std::move(open); }
     // Per-request builtins — must be called on every request (module fns are bound to ctx)
     void set_builtins(const std::vector<BuiltinFn>* b) { shared_.builtins = b; }
     // VM of a parallel() task: "is there work left" points at script end (parallel_runtime.h).
@@ -221,6 +224,7 @@ private:
     std::ostream&                            output_;
     std::shared_ptr<WsConnection>            ws_conn_;
     std::shared_ptr<SseConnection>           sse_conn_;
+    std::function<bool()>                    open_connection_;
 };
 
 // ── VMApp ─────────────────────────────────────────────────────────────────────

@@ -74,7 +74,7 @@ namespace fs = std::filesystem;
 // LOOK_RATE_LIMIT_GLOBAL_RPM global  per-minute limit     (0 = disabled)
 // LOOK_RATE_LIMIT_GLOBAL_BURST global instantaneous burst      (default = GLOBAL_RPM)
 //
-// The global bucket is checked first; if it is full, per-IP is not looked at (saves CPU).
+// Per-IP is checked first; only a request that passes it takes from the global bucket.
 // On limit: returns true (caller should send 429).
 
 static int rl_env(const char* name) {
@@ -454,6 +454,10 @@ struct DirectState {
     // The WebSocket/SSE CONNECTION, if its route handler is running (the WEBSOCKET / SSE_CONN
     // value). The request VM sees this and passes it to the handler as the first argument.
     look::Value conn;
+    // Set while a WS/SSE request is dispatched: does the handshake and returns the connection. Called by the
+    // VM only after before_route and the route middlewares let the request through.
+    const std::function<look::Value()>* open = nullptr;
+    bool connection_request() const { return open || conn.type() != look::Value::NONE; }
     // Log label of the directly called callback ("message handler" ...): errors are logged under this name.
     const char* what = nullptr;
     // Result and error state of the direct call (the job handler looks at the return value).
@@ -1178,7 +1182,7 @@ static bool look_fiber_dispatch_on(const char* v) {
 static look::WebContext make_web_ctx(const look::HttpRequest& req) {
     look::WebContext ctx;
     ctx.method       = req.method;
-    ctx.path         = req.path;
+    ctx.set_request_path(req.path);
     ctx.query_string = req.query_string;
     ctx.body         = req.body;
 
@@ -1215,6 +1219,19 @@ static look::WebContext make_web_ctx(const look::HttpRequest& req) {
     if (!req.body.empty()) ctx.parse_post_body();
 
     return ctx;
+}
+
+// The reply a dispatched request produced: one definition for ordinary requests and refused WS / SSE requests.
+static void fill_response(look::WebContext& web, std::ostringstream& output, look::HttpResponse& resp) {
+    resp.status_code = web.status_code;
+    resp.status_text = web.status_text;
+    for (auto& [k, v] : web.headers_out) resp.headers[k] = v;
+    resp.set_cookies = web.set_cookies_out;   // each cookie on its own Set-Cookie line
+    resp.body = web.response_body.empty() ? output.str() : web.response_body;
+
+    // Content-Type default
+    if (resp.headers.find("Content-Type") == resp.headers.end())
+        resp.headers["Content-Type"] = "text/html; charset=utf-8";
 }
 
 // ── Request handler called by HttpServer worker threads ───────────────────────
@@ -1333,7 +1350,19 @@ static void http_handler(const look::HttpRequest& req, look::HttpResponse& resp)
         std::string client_ip = resolve_client_ip(req);
         const auto& rlc = rl_config();
 
-        // Global limit — check first, if full do not look at per-IP.
+        // Per-IP limit.
+        if (!client_ip.empty() && rlc.per_rpm > 0 &&
+            g_rate_limiter.check(client_ip, rlc.per_rpm, rlc.per_burst)) {
+            resp.status_code = 429;
+            resp.status_text = "Too Many Requests";
+            resp.headers["Content-Type"] = "text/plain";
+            resp.headers["Retry-After"]  = "60";
+            resp.body = "429 Too Many Requests";
+            return;
+        }
+
+        // Global limit — AFTER per-IP: a request refused for its own address must not use up the shared budget
+        // (one flooding client used to drain it and every other visitor got 429).
         if (rlc.global_rpm > 0) {
             static std::once_flag g_init;
             std::call_once(g_init, [&]() {
@@ -1347,17 +1376,6 @@ static void http_handler(const look::HttpRequest& req, look::HttpResponse& resp)
                 resp.body = "429 Too Many Requests";
                 return;
             }
-        }
-
-        // Per-IP limit.
-        if (!client_ip.empty() && rlc.per_rpm > 0 &&
-            g_rate_limiter.check(client_ip, rlc.per_rpm, rlc.per_burst)) {
-            resp.status_code = 429;
-            resp.status_text = "Too Many Requests";
-            resp.headers["Content-Type"] = "text/plain";
-            resp.headers["Retry-After"]  = "60";
-            resp.body = "429 Too Many Requests";
-            return;
         }
     }
 
@@ -1378,15 +1396,7 @@ static void http_handler(const look::HttpRequest& req, look::HttpResponse& resp)
     look_app_dispatch(web, output, req.path);
 
     // Build response
-    resp.status_code = web.status_code;
-    resp.status_text = web.status_text;
-    for (auto& [k, v] : web.headers_out) resp.headers[k] = v;
-    resp.set_cookies = web.set_cookies_out;   // each cookie on its own Set-Cookie line
-    resp.body = web.response_body.empty() ? output.str() : web.response_body;
-
-    // Content-Type default
-    if (resp.headers.find("Content-Type") == resp.headers.end())
-        resp.headers["Content-Type"] = "text/html; charset=utf-8";
+    fill_response(web, output, resp);
 }
 
 // Shared request engine — the web ctx must be prepared; dispatches with the VM,
@@ -1877,8 +1887,12 @@ void look_app_dispatch(look::WebContext& web, std::ostringstream& output,
             vm.set_globals(snap->vm_setup_globals);
             vm.set_web_context(&web);
             // The connection handler (WS/SSE route) is in the VM — the connection goes to the handler as the first argument.
-            if (direct().conn.type() == look::Value::WEBSOCKET) vm.set_ws_connection(direct().conn.as_websocket());
-            else if (direct().conn.type() == look::Value::SSE_CONN) vm.set_sse_connection(direct().conn.as_sse());
+            if (direct().open && !direct().closure) vm.set_connection_opener([&vm]() {
+                direct().conn = (*direct().open)();
+                if (direct().conn.type() == look::Value::WEBSOCKET) vm.set_ws_connection(direct().conn.as_websocket());
+                else if (direct().conn.type() == look::Value::SSE_CONN) vm.set_sse_connection(direct().conn.as_sse());
+                return direct().conn.type() != look::Value::NONE;
+            });
 
             // Timer callback: no route matching and no before_route; the closure
             // is called directly in this VM set up like a new request (clean setup values, its own builtins).
@@ -1895,7 +1909,7 @@ void look_app_dispatch(look::WebContext& web, std::ostringstream& output,
             // handler (WS/SSE) and the timer callback are not requests.
             // A body that cannot be parsed (invalid multipart boundary, part limit exceeded): an explicit response
             // before the route — previously the fields were silently empty and the application thought "missing field".
-            if (!stopped && web.body_error_status != 0 && direct().conn.type() == look::Value::NONE) {
+            if (!stopped && web.body_error_status != 0 && !direct().connection_request()) {
                 stopped = true;
                 web.status_code = web.body_error_status;
                 web.status_text = web.body_error_status == 413 ? "Payload Too Large" : "Bad Request";
@@ -1907,7 +1921,7 @@ void look_app_dispatch(look::WebContext& web, std::ostringstream& output,
             // Every method OTHER THAN the safe ones (GET/HEAD/OPTIONS) (Go 1.25 CrossOriginProtection).
             // The list used to be POST/PUT/PATCH/DELETE: routes like route("PROPFIND"/"PURGE", ...) never
             // went through the gate (measured) — a new method silently stayed unprotected.
-            if (!stopped && snap->csrf_on && direct().conn.type() == look::Value::NONE &&
+            if (!stopped && snap->csrf_on && !direct().connection_request() &&
                 web.method != "GET" && web.method != "HEAD" && web.method != "OPTIONS") {
                 for (const auto& rule : snap->csrf_exempt)
                     if (csrf_exempt_match(rule, web.path)) { web.csrf_exempt_rule = rule; break; }
@@ -2018,7 +2032,7 @@ void look_app_dispatch(look::WebContext& web, std::ostringstream& output,
     // count requests -> these globals carry the real HTTP state. The clocks
     // were already called -> latency accumulation ADDS no new clock to the hot path (only a relaxed atomic).
     // timer/connection callbacks and the connection handler are not HTTP requests: they do not enter the counters
-    if (direct().closure || direct().conn.type() != look::Value::NONE) return;
+    if (direct().closure || direct().connection_request()) return;
     look::g_http_request_count().fetch_add(1, std::memory_order_relaxed);
     look::g_latency_us_sum().fetch_add((uint64_t)(us_dispatch < 0 ? 0 : us_dispatch), std::memory_order_relaxed);
     look::g_latency_us_last().store((uint64_t)(us_dispatch < 0 ? 0 : us_dispatch), std::memory_order_relaxed);
@@ -2116,12 +2130,13 @@ void run_http_mode(int port, int workers, const std::string& script_path_str) {
         }
     }
 
-    // WebSocket handler — called on a worker thread after 101 upgrade
-    auto ws_handler = [](std::shared_ptr<look::WsConnection> conn,
-                         const look::HttpRequest& req) {
+    // WS and SSE requests are dispatched like any request (before_route, group and route middlewares, then the
+    // handler). The handshake happens inside that dispatch, after the guards (DirectState::open).
+    auto dispatch_connection = [](const char* method, const look::HttpRequest& req, look::HttpResponse& refused,
+                                  const std::function<look::Value()>& open) {
         look::WebContext web;
-        web.method = "WS";
-        web.path   = req.path;
+        web.method = method;
+        web.set_request_path(req.path);
         web.query_string = req.query_string;
         web.get_params   = look::WebContext::parse_query(req.query_string);
         web.remote_addr = resolve_client_ip(req);   // WS/SSE: same contract (see resolve_client_ip)
@@ -2133,50 +2148,32 @@ void run_http_mode(int port, int workers, const std::string& script_path_str) {
         web.headers_in = req.headers;
         if (auto ck = req.headers.find("cookie"); ck != req.headers.end())
             web.cookies_in = look::WebContext::parse_cookies(ck->second);
-        // CSWSH (another site opening a WS with the visitor's cookie) is rejected BEFORE the handshake in http_server.cpp
-        // (handle_ws_upgrade): same origin by default, the LOOK_WS_ORIGINS allow list.
+        // CSWSH (another site opening a WS with the visitor's cookie) is rejected BEFORE this in http_server.cpp
+        // (handle_ws_upgrade): same origin by default, the LOOK_WS_ORIGINS allow list. SSE needs no Origin check:
+        // EventSource is a GET and another site reading the stream with cookies is blocked by CORS.
 
-        // The connection handler is dispatched in the VM like an ordinary request.
-        // The connection is carried with direct().conn and given to the handler as the first argument.
         std::ostringstream sink;
-        direct().conn = look::Value(conn);
+        direct().open = &open;
         try {
             look_app_dispatch(web, sink, std::string());
         } catch (const std::exception& e) {
+            web.status_code = 500;
+            web.status_text = "Internal Server Error";
             look::Logger::instance().log(look::LogLevel::LOG_ERROR, "HTTP",
-                std::string("WS dispatch error: ") + e.what());
+                std::string(method) + " dispatch error: " + e.what());
         }
+        // Not opened: a guard stopped the request or it failed. The reply is the one an ordinary request would get.
+        if (direct().conn.type() == look::Value::NONE) fill_response(web, sink, refused);
+        direct().open = nullptr;
         direct().conn = look::Value();
     };
-
-    // SSE handler — called on a worker thread after SSE upgrade
-    auto sse_handler = [](std::shared_ptr<look::SseConnection> conn,
-                          const look::HttpRequest& req) {
-        look::WebContext web;
-        web.method = "SSE";
-        web.path   = req.path;
-        web.query_string = req.query_string;
-        web.get_params   = look::WebContext::parse_query(req.query_string);
-        web.remote_addr = resolve_client_ip(req);   // WS/SSE: same contract (see resolve_client_ip)
-        web.is_https    = resolve_is_https(req);
-        web.host        = resolve_host(req);
-        // Same as WS: headers and cookies. (No Origin check needed: EventSource is a GET and
-        // another site reading the stream is blocked by CORS.)
-        web.headers_in = req.headers;
-        if (auto ck = req.headers.find("cookie"); ck != req.headers.end())
-            web.cookies_in = look::WebContext::parse_cookies(ck->second);
-
-        // The connection handler is dispatched in the VM like an ordinary request.
-        // The connection is carried with direct().conn and given to the handler as the first argument.
-        std::ostringstream sink;
-        direct().conn = look::Value(conn);
-        try {
-            look_app_dispatch(web, sink, std::string());
-        } catch (const std::exception& e) {
-            look::Logger::instance().log(look::LogLevel::LOG_ERROR, "HTTP",
-                std::string("SSE dispatch error: ") + e.what());
-        }
-        direct().conn = look::Value();
+    auto ws_handler = [dispatch_connection](const look::HttpRequest& req, look::HttpResponse& refused,
+                          const std::function<std::shared_ptr<look::WsConnection>()>& open) {
+        dispatch_connection("WS", req, refused, [&open]() { return look::Value(open()); });
+    };
+    auto sse_handler = [dispatch_connection](const look::HttpRequest& req, look::HttpResponse& refused,
+                          const std::function<std::shared_ptr<look::SseConnection>()>& open) {
+        dispatch_connection("SSE", req, refused, [&open]() { return look::Value(open()); });
     };
 
 #ifndef _WIN32   // The embedded mail servers are POSIX-only (OpenSSL). Windows = XAMPP dev.

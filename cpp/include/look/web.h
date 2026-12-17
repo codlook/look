@@ -1,5 +1,6 @@
 #pragma once
 
+#include "look/url_path.h"
 #include <string>
 #include <map>
 #include <set>
@@ -104,6 +105,10 @@ struct WebContext {
     bool route_matched = false;
     bool not_found_handler_registered = false;
     std::map<std::string, std::string> route_params;
+
+    // The ONLY way a raw path becomes request::path(), in every mode (HTTP, WS/SSE, FastCGI, CGI): the router
+    // ignores empty segments, so guards must see the same canonical form (look/url_path.h).
+    void set_request_path(const std::string& raw) { path = canonicalize_url_path(raw); }
 
     // Initialize from CGI environment
     void init_from_cgi();

@@ -873,6 +873,16 @@ struct HttpServer::Impl {
         }
     }
 
+    // A guard refused a WS / SSE request: its reply goes out and the connection closes. Under an explicit
+    // per-address limit the worker still owns the slot and releases it; only the default counter is released here.
+    void refuse_upgrade(int fd, const HttpRequest& req, HttpResponse& refused) {
+        if (http_max_conns_per_ip() <= 0) held_ip_release(req.remote_addr);
+        refused.keep_alive = false;
+        const std::string raw = refused.build();
+        send_all(fd, raw.data(), raw.size(), 10000);
+        ::close(fd);
+    }
+
     // ── WebSocket upgrade — runs on a worker thread ──────────────────────────
     // Extract the host[:port] part from the Origin header (drop scheme:// and the path).
     // "host[:port]" → host (lowercase). IPv6 "[::1]:8080" → "[::1]": the port is trimmed only if the
@@ -951,22 +961,27 @@ struct HttpServer::Impl {
             }
         }
         if (!held_ip_acquire(req.remote_addr)) { send_simple(fd, 429, "Too Many Requests"); ::close(fd); return; }
-        std::string hs = ws_handshake_101(req.ws_key);
+        std::shared_ptr<WsConnection> conn;
+        HttpResponse refused;
+        refused.headers["Content-Type"] = "application/json; charset=utf-8";   // the same default as below
+        ws_handler(req, refused, [&]() {
+            std::string hs = ws_handshake_101(req.ws_key);
 #ifdef _WIN32
-        ::send(fd, hs.data(), (int)hs.size(), 0);
+            ::send(fd, hs.data(), (int)hs.size(), 0);
 #else
-        ::send(fd, hs.data(), hs.size(), MSG_NOSIGNAL);
+            ::send(fd, hs.data(), hs.size(), MSG_NOSIGNAL);
 #endif
-        auto conn = std::make_shared<WsConnection>(fd);
-        {
-            std::lock_guard<std::mutex> lk(ws_mtx);
-            ws_clients[fd] = conn;
-            ws_bufs[fd]    = "";
-        }
-        look::g_ws_registry.add(conn);
-        conn->held_ip = req.remote_addr; ip_slot_moved = true;
-
-        ws_handler(conn, req);
+            conn = std::make_shared<WsConnection>(fd);
+            {
+                std::lock_guard<std::mutex> lk(ws_mtx);
+                ws_clients[fd] = conn;
+                ws_bufs[fd]    = "";
+            }
+            look::g_ws_registry.add(conn);
+            conn->held_ip = req.remote_addr; ip_slot_moved = true;
+            return conn;
+        });
+        if (!conn) { refuse_upgrade(fd, req, refused); return; }
 
         // Hand the fd to the event loop: blocking → non-blocking + EPOLL_CTL_ADD. Registration happens in the event loop,
         // on the same thread as close (close_ws): if the handler called ws::close, the close runs first
@@ -981,32 +996,37 @@ struct HttpServer::Impl {
     // ── SSE upgrade — runs on a worker thread ───────────────────────────────
     void handle_sse_upgrade(int fd, const HttpRequest& req, bool& ip_slot_moved) {
         if (!held_ip_acquire(req.remote_addr)) { send_simple(fd, 429, "Too Many Requests"); ::close(fd); return; }
-        const char* hdrs =
-            "HTTP/1.1 200 OK\r\n"
-            "Content-Type: text/event-stream\r\n"
-            "Cache-Control: no-cache\r\n"
-            "Connection: keep-alive\r\n"
-            "X-Accel-Buffering: no\r\n"
-            "Access-Control-Allow-Origin: *\r\n"
-            "\r\n";
+        std::shared_ptr<SseConnection> conn;
+        HttpResponse refused;
+        refused.headers["Content-Type"] = "application/json; charset=utf-8";   // the same default as below
+        sse_handler(req, refused, [&]() {
+            const char* hdrs =
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Type: text/event-stream\r\n"
+                "Cache-Control: no-cache\r\n"
+                "Connection: keep-alive\r\n"
+                "X-Accel-Buffering: no\r\n"
+                "Access-Control-Allow-Origin: *\r\n"
+                "\r\n";
 #ifdef _WIN32
-        ::send(fd, hdrs, (int)strlen(hdrs), 0);
+            ::send(fd, hdrs, (int)strlen(hdrs), 0);
 #else
-        ::send(fd, hdrs, strlen(hdrs), MSG_NOSIGNAL);
+            ::send(fd, hdrs, strlen(hdrs), MSG_NOSIGNAL);
 #endif
-        auto conn = std::make_shared<SseConnection>(fd);
-        // sse::close (worker thread) → run close_sse on the loop thread (fd/epoll/map
-        // cleanup belongs to the loop). Without this bridge sse::close only marked closed →
-        // the resource leaked until the client's TCP dropped (measured).
-        conn->request_loop_close = [this, fd]() { loop->post([this, fd]() { close_sse(fd); }); };
-        {
-            std::lock_guard<std::mutex> lk(sse_mtx);
-            sse_clients[fd] = conn;
-        }
-        look::g_sse_registry.add(conn);
-        conn->held_ip = req.remote_addr; ip_slot_moved = true;
-
-        sse_handler(conn, req);
+            conn = std::make_shared<SseConnection>(fd);
+            // sse::close (worker thread) → run close_sse on the loop thread (fd/epoll/map
+            // cleanup belongs to the loop). Without this bridge sse::close only marked closed →
+            // the resource leaked until the client's TCP dropped (measured).
+            conn->request_loop_close = [this, fd]() { loop->post([this, fd]() { close_sse(fd); }); };
+            {
+                std::lock_guard<std::mutex> lk(sse_mtx);
+                sse_clients[fd] = conn;
+            }
+            look::g_sse_registry.add(conn);
+            conn->held_ip = req.remote_addr; ip_slot_moved = true;
+            return conn;
+        });
+        if (!conn) { refuse_upgrade(fd, req, refused); return; }
 
         // Hand the fd to the event loop — for disconnect detection. Same as WS: registration in the event loop,
         // ordered with close_sse (not registered if the handler called sse::close — TSan: close_fd ↔ epoll_ctl).

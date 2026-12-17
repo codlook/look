@@ -57,8 +57,13 @@ struct HttpConn {
 // ── Request handler signature ─────────────────────────────────────────────────
 
 using HttpHandler = std::function<void(const HttpRequest&, HttpResponse&)>;
-using WsHandler   = std::function<void(std::shared_ptr<WsConnection>,  const HttpRequest&)>;
-using SseHandler  = std::function<void(std::shared_ptr<SseConnection>, const HttpRequest&)>;
+// A WS / SSE request. The handler runs the application's guards first and calls open() only when they let the
+// request through: open() does the handshake and returns the connection. If open() is never called, `refused`
+// is sent as an ordinary reply and the connection is closed.
+using WsHandler   = std::function<void(const HttpRequest&, HttpResponse& refused,
+                                       const std::function<std::shared_ptr<WsConnection>()>& open)>;
+using SseHandler  = std::function<void(const HttpRequest&, HttpResponse& refused,
+                                       const std::function<std::shared_ptr<SseConnection>()>& open)>;
 // Is there a route for a "WS" / "SSE" connection on this path? Without one the request is not upgraded:
 // it is an ordinary request (normal reply, rate limit).
 using ConnRouteCheck = std::function<bool(const char* method, const std::string& path)>;

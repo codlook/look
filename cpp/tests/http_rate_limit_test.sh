@@ -52,5 +52,28 @@ else
   echo "  FAIL RPM=6 BURST=1 over 10s admitted ${ok:-?} — rate limit not applied as configured"; fail=1
 fi
 
+# One address over its own limit must not use up the GLOBAL budget: another address still gets through.
+kill $SRV 2>/dev/null; wait $SRV 2>/dev/null
+LOOK_RATE_LIMIT_RPM=5 LOOK_RATE_LIMIT_GLOBAL_RPM=60 LOOK_RATE_LIMIT_GLOBAL_BURST=20 "$FCGI" --mode http --port "$PORT" "$TMP/app.lk" >"$TMP/srv2.log" 2>&1 &
+SRV=$!
+for i in $(seq 1 40); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.25; done
+other=$(python3 - "$PORT" <<'PYEOF'
+import socket, sys
+P = int(sys.argv[1])
+def get(src):
+    s = socket.create_connection(("127.0.0.1", P), timeout=2, source_address=(src, 0))
+    s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    r = s.recv(64); s.close()
+    return r[9:12].decode()
+for _ in range(200): get("127.0.0.1")
+print(" ".join(get("127.0.0.2") for _ in range(3)))
+PYEOF
+)
+if [ "$other" = "200 200 200" ]; then
+  echo "  PASS another address still gets 200 while one address floods"
+else
+  echo "  FAIL another address got [$other] — the flooding address used up the global budget"; fail=1
+fi
+
 [ $fail = 0 ] && echo "PASS: a configured RPM below 120 is actually applied" || echo "FAIL: rate limit arithmetic"
 exit $fail

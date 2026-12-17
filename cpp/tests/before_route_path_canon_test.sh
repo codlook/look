@@ -63,5 +63,54 @@ body2="$(curl -s "$B/echo?a=//b")"
 [ "$body2" = "/echo" ] && echo "  OK   a query string with // is left alone (path-only canonicalization)" \
                         || { echo "  FAIL query string was touched: got [$body2]"; fail=1; }
 
+# The same rule in the other two modes: the guard must see the canonical path whatever delivers the request.
+CGI="$(dirname "$FCGI")/lk-cgi"
+cgi_status(){  # <env name> <value>
+    ( cd "$T" && env -i PATH="$PATH" LOOK_SECRET="${LOOK_SECRET:-look-ci-secret-0123456789abcdef0123456789abcdef}" \
+        GATEWAY_INTERFACE=CGI/1.1 REQUEST_METHOD=GET SCRIPT_NAME=/app.lk SCRIPT_FILENAME="$T/app.lk" "$1=$2" \
+        "$CGI" "$T/app.lk" 2>/dev/null | tr -d '\r' | sed -n 's/^Status: \([0-9]*\).*/\1/p' | head -1 )
+}
+for u in /admin/x //admin/x ///admin//x /export/ //export /app.lk//admin/x; do
+    chk "CGI REQUEST_URI=$u" "$(cgi_status REQUEST_URI "$u")" 403
+done
+for u in /app.lk/admin/x /app.lk//admin/x /app.lk/export/ /app.lk//export; do
+    chk "CGI PATH_INFO=$u" "$(cgi_status PATH_INFO "$u")" 403
+done
+
+if command -v python3 >/dev/null 2>&1; then
+    kill $pid 2>/dev/null; wait $pid 2>/dev/null
+    FPORT=$((PORT + 1))
+    ( cd "$T" && exec "$FCGI" --port "$FPORT" app.lk > "$T/fcgi.log" 2>&1 ) & pid=$!
+    for i in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$FPORT") 2>/dev/null && break; sleep 0.1; done
+    python3 - "$FPORT" "$T/app.lk" <<'PY' || fail=1
+import os, socket, struct, sys
+port, script = int(sys.argv[1]), sys.argv[2]
+def rec(t, c): return struct.pack("!BBHHBx", 1, t, 1, len(c), 0) + c
+def nv(k, v):
+    k, v = k.encode(), v.encode()
+    return bytes([len(k), len(v)]) + k + v
+bad = 0
+for uri in ("/admin/x", "//admin/x", "///admin//x", "/export/", "//export", "/app.lk//admin/x"):
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    params = dict(REQUEST_METHOD="GET", REQUEST_URI=uri, SCRIPT_NAME="/app.lk", SCRIPT_FILENAME=script,
+                  DOCUMENT_ROOT=os.path.dirname(script), HTTP_HOST="x", REMOTE_ADDR="127.0.0.1")
+    s.sendall(rec(1, struct.pack("!HB5x", 1, 0)) + rec(4, b"".join(nv(k, v) for k, v in params.items()))
+              + rec(4, b"") + rec(5, b""))
+    out = b""
+    while True:
+        h = s.recv(8, socket.MSG_WAITALL)
+        if len(h) < 8: break
+        _, t, _, cl, pl = struct.unpack("!BBHHB", h[:7])
+        body = s.recv(cl + pl, socket.MSG_WAITALL)[:cl] if cl + pl else b""
+        if t == 6: out += body
+        if t == 3: break
+    s.close()
+    ok = b"403" in out.split(b"\r\n", 1)[0]
+    print("  %s FastCGI REQUEST_URI=%s" % ("OK  " if ok else "FAIL", uri))
+    bad |= not ok
+sys.exit(bad)
+PY
+fi
+
 [ $fail = 0 ] && echo "PASS: before_route() guards see the same path the router matches" \
               || { echo "FAIL: before_route() path canonicalization"; exit 1; }
