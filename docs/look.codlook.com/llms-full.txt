@@ -151,7 +151,7 @@ route("404", function() {
 
 | What you want | Binary to use | Command |
 | --- | --- | --- |
-| Production web app (Apache/nginx) | `look-fcgi` | `look-fcgi --port 9000 --workers 8` |
+| Production web app (Apache/nginx) | `look-fcgi` | `cd /var/www/mysite && look-fcgi --port 9000 --workers 8` |
 | WebSocket / SSE / real-time | `look-fcgi --mode http` | `look-fcgi --mode http --port 8090 --workers 4 index.lk` |
 | CLI script / language testing | `lk` | `lk script.lk` |
 | Syntax + undefined-call check (without running) | `lk --check` | `lk --check script.lk` → `OK` or `CHECK ` |
@@ -186,8 +186,9 @@ route("GET", "/", function() {
 # CLI — run directly
 look hello.lk
 
-# FastCGI — behind Apache/Nginx
-look-fcgi --port 9000
+# FastCGI — behind Apache/Nginx (run from the site's own directory — look-fcgi
+# confines every script it serves to this working directory)
+cd /var/www/mysite && look-fcgi --port 9000
 
 # Standalone HTTP (without Apache)
 look-fcgi --mode http --port 8080
@@ -2349,7 +2350,7 @@ route("WS", "/chat", function($ws) use ($hub) {
 | `ws::broadcast_binary($bytes)` | Send a binary frame to all connected WS clients |
 | `ws::clients()` | Number of active WS connections |
 
-The WebSocket route and its `ws::on` callbacks see the handshake request: `request::get`, `request::header`, cookies and `session::get` work as in an ordinary route, so a WebSocket can be authenticated with the visitor's session. A browser handshake from another site is refused (see `LOOK_WS_ORIGINS`).
+The WebSocket route and its `ws::on` callbacks see the handshake request: `request::get`, `request::header`, cookies and `session::get` work as in an ordinary route, so a WebSocket can be authenticated with the visitor's session. `before_route`, group and route middlewares run **before** the handshake (the same for `route("SSE", ...)`): a guard that calls `stop()` refuses the connection with its own reply, as for any request. A browser handshake from another site is refused (see `LOOK_WS_ORIGINS`).
 
 ### Architecture
 
@@ -2728,11 +2729,13 @@ Throughput measured before 1.0.20 (the worker-per-connection model is somewhat f
 ### Starting
 
 ```lk
-# Windows — 4 worker threads
-Start-Process "lk-fcgi.exe" -ArgumentList "--port 9000 --workers 4" -WindowStyle Hidden
+# Windows — 4 worker threads; -WorkingDirectory sets the new PROCESS's cwd — Set-Location only
+# changes PowerShell's own, which Start-Process does not inherit
+Start-Process "lk-fcgi.exe" -ArgumentList "--port 9000 --workers 4" -WorkingDirectory "C:\sites\mysite" -WindowStyle Hidden
 
 # Linux systemd
 ExecStart=/opt/look/lk-fcgi --port 9000 --workers 8
+WorkingDirectory=/var/www/mysite
 
 # if workers isn't specified → hardware_concurrency() (at least 2)
 ```
@@ -2740,6 +2743,8 @@ ExecStart=/opt/look/lk-fcgi --port 9000 --workers 8
 ### Architecture
 
 ```lk
+# run from the site's own directory — look-fcgi confines every script it
+# serves to this working directory, fixed once at startup
 look-fcgi --port 9000 --workers N
 
 Each request → a worker thread from the ThreadPool:
@@ -2890,7 +2895,7 @@ Environment=LOOK_RATE_LIMIT_GLOBAL_BURST=200
 Environment=LOOK_TRUSTED_PROXY=127.0.0.1
 ```
 
-> **Check order:** the global bucket is checked first. If it's full, the per-IP bucket isn't consulted — saving CPU. A global 429 returns `Retry-After: 1`, a per-IP 429 returns `Retry-After: 60`.
+> **Check order:** the per-IP bucket is checked first; only a request that passes it uses the global budget. A single flooding address cannot use up the global budget for others. This does not defend against a flood spread across many addresses, each under its own per-IP limit — that can still exhaust the global budget; the global limit exists for capacity, not as a DDoS defense. A global 429 returns `Retry-After: 1`, a per-IP 429 returns `Retry-After: 60`.
 
 > **Careful without LOOK_TRUSTED_PROXY:** if you're behind an nginx proxy and don't set this variable, all requests appear to come from nginx's IP (127.0.0.1) — the rate limiter counts every user as a single IP.
 
@@ -4275,7 +4280,7 @@ LOOK_MAIL_DIR=/var/mail/look
 ### How It Works
 
 ```lk
-# look-fcgi.exe --port 9000
+# run from the site's own directory: look-fcgi.exe --port 9000
 
 At startup → setup phase:
   1. index.lk is parsed → AST → bytecode (a compile error stops the start, with the reason)
@@ -4305,6 +4310,8 @@ A request that is running during a reload finishes on the program it started wit
 ## Apache FastCGI Configuration
 
 > **On Windows you don't need Apache at all** — LOOK's HTTP server is built in (`lk-fcgi.exe --mode http`). This section is for Linux/Plesk deployments that put LOOK behind Apache. See [Windows Installation](#windows-installer) for the native flow.
+
+> **mod_fcgid / FcgidWrapper:** `lk-fcgi.exe` also supports the older stdin/stdout "pipe" model (`FcgidWrapper`, no `--port`), where it trusts `DOCUMENT_ROOT` and the other CGI variables the same way `lk-cgi.exe` does — because Apache itself is assumed to be the only thing on the other end of that pipe. Whatever spawns `lk-fcgi.exe` this way must own that stdin handle exclusively; it must not be a socket or pipe another local user or process can write to.
 
 ### httpd.conf — CGI Mode (Manual)
 
@@ -4336,6 +4343,8 @@ Then restart Apache.
 | `/test.lk`, `/api.lk` | `lk-cgi.exe` runs the file, the output goes back to the browser |
 | `/`, `/about` | The rewrite rule routes to `index.lk` (the router) |
 | `*.html`, `*.css`, `*.js`, images | Apache serves them directly, they don't reach LOOK |
+
+> **DOCUMENT_ROOT confinement:** `lk-cgi` confines `PATH_TRANSLATED`/`SCRIPT_FILENAME` to `DOCUMENT_ROOT` when one is set and usable (not empty, not the filesystem root); when it is absent, the script runs unconfined — `lk-cgi` has no network listener another process could forge `DOCUMENT_ROOT` on, so there is nothing to confine to there. In the `<Directory>` setup above Apache sets it correctly on its own. It can disagree with where the script actually sits under `mod_userdir`, an `Alias`, or a `ScriptAlias` that maps a URL path to a directory outside the vhost's own docroot — confirm `DOCUMENT_ROOT` covers the real script location in those setups, or a script outside it gets rejected (HTTP 400) even though it is legitimate.
 
 ### Ubuntu / Linux Apache
 
@@ -4446,6 +4455,8 @@ EOF
 systemctl daemon-reload && systemctl enable look-fcgi && systemctl start look-fcgi
 ```
 
+> **WorkingDirectory is required:** FastCGI confines every script it runs to the process's own working directory, fixed once at startup — a request naming a path outside it falls back to the site's own `index.lk` instead. Without a `WorkingDirectory`, a systemd service starts with `/` as its working directory, and `lk-fcgi` refuses to start there rather than confine to the whole filesystem. One process serves one site; running several site roots from a single `lk-fcgi` process is not supported.
+
 **Stop and restart are graceful.** On `SIGTERM` (what `systemctl stop` and `restart` send) or `SIGINT`, `lk-fcgi` stops accepting connections, closes idle keep-alive connections, lets the requests in progress finish (their responses say `Connection: close`), closes its database connections, sends every open WebSocket a close frame with code 1001 (Going Away) and exits with code 0. A request still running after 30 seconds is cut and the exit code is 1; a second signal stops at once. systemd's default stop timeout (90 s) leaves room for this.
 
 **Memory limit.** One request cannot use up the server's memory. The limit is automatic: 80% of the container's memory limit (systemd `MemoryMax`, Docker `--memory`), or 1 GiB when there is none; `LOOK_MEMORY_LIMIT` changes it (`512MiB`, `2GiB`, or `off`), and the startup log states it. One request may use half of the limit, at most 256 MiB: a request that goes over is stopped with `500` and the reason in the log. At 90% of the limit new requests get `503` with `Retry-After`; at the limit the request using the most memory is stopped with `503` so that the others can finish (what it did before stopping, such as a database write, is not undone). The stop cannot be caught with `try`/`catch`. A script run with `lk` has no limit unless `LOOK_MEMORY_LIMIT` is set. Keep large data out of memory: stream it, page through it, or store it.
@@ -4555,7 +4566,7 @@ Each domain is a systemd service (`look-`): `nginx :443 → Apache :7081 (ProxyP
 | Topic | Description |
 | --- | --- |
 | Install and update setup | Every install and update runs the extension's setup as root: it installs the bundled LOOK binaries to `/opt/look`, removes the sudo rule `/etc/sudoers.d/look-lang` of older versions (the panel needs no sudo: its root actions go through the extension's own `look-ctl` script, which accepts only LOOK services), and rewrites and restarts every domain's service so it runs as the domain's user. A service that cannot run as the domain's user is stopped and the install reports an error. Run it again with `plesk bin extension --exec look-lang post-install.php`. |
-| Shared hosting with a memory limit | Use **FastCGI** mode. On a host that limits each site's virtual memory (for example CloudLinux, about 1 GB), HTTP mode starts a database thread per worker and, on a server with many cores, does not fit: it exits with `could not start database thread …`. FastCGI mode starts under the same limit. |
+| Shared hosting with a memory limit | On a host that limits each site's virtual memory (for example CloudLinux, about 1 GB), HTTP mode starts a database thread per worker and, on a server with many cores, does not fit: it exits with `could not start database thread …`. FastCGI mode starts under the same limit — but FastCGI itself has no authentication, so on a server where other domains run as other system users, another domain's account can reach the FastCGI port too. Prefer **HTTP mode** when the memory limit allows it; use FastCGI only when the limit requires it. A firewall rule restricting the port to Apache's own user (for example iptables' `owner` match) may reduce the exposure — untested here, a mitigation rather than a guarantee. (`LOOK_FCGI_BIND` only switches between loopback and all interfaces; every loopback address is reachable by every local process, so a second loopback address does not isolate anything.) |
 | State | The domain list is at `/usr/local/psa/var/modules/look-lang/domains.json` (panel-writable) |
 | Updates | Replaced in place when a new ZIP is uploaded; domain configuration is preserved |
 
@@ -4801,7 +4812,8 @@ LOOK runs every program on one engine: a register-based bytecode VM. The CLI (`l
 ./look-fcgi --mode http --port 9001 --workers 8 chat.lk
 
 # --mode fcgi — FastCGI (via Apache mod_proxy_fcgi) — the same VM
-./look-fcgi --port 9000 --workers 8
+# (run from the site's own directory — this working directory is the confinement root)
+cd /var/www/myapp && ./look-fcgi --port 9000 --workers 8
 ```
 
 > **Your LOOK code doesn't change:** there is no engine to switch on — every .lk file runs on the VM as-is.

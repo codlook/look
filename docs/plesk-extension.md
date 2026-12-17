@@ -92,7 +92,12 @@ Each domain is a **systemd service** that runs its `index.lk` file:
 nginx :443  →  Apache :7081 (vhost_ssl.conf ProxyPass)  →  lk-fcgi :<port>
 ```
 
-- **FastCGI mode** (`fcgi`) — through Apache `mod_proxy_fcgi`; recommended for production.
+- **FastCGI mode** (`fcgi`) — through Apache `mod_proxy_fcgi`. FastCGI itself carries no
+  authentication: whoever can open a TCP connection to the site's loopback port is treated as the
+  front end. On a server where other domains run as other system users (ordinary shared hosting),
+  that is every other domain's account, not just Apache. Prefer **HTTP mode** for a domain on a
+  shared server; use FastCGI mode only on a single-tenant host, or where a strict memory limit
+  (see Notes below) requires it.
 - **HTTP mode** (`http`) — `lk-fcgi --mode http --bind 127.0.0.1`; Apache proxies to the local
   port. Versions before 1.4.2 listened on all interfaces (the port was reachable from outside);
   the update rewrites existing services too.
@@ -239,7 +244,8 @@ look-lang-plesk.zip
 enable.sh <domain> <script> <workers> <mode> <port> [<env-file> [<memory>]]
 ```
 
-- `<mode>`: `fcgi` (default) or `http`.
+- `<mode>`: `fcgi` (default) or `http`. See the FastCGI-mode caveat under Architecture above —
+  on a shared server, prefer `http`.
 - `<port>`: 1024–65535 (the service does not run as root, so it cannot open a lower port).
 - `<script>`: must be inside the domain's document root, under `/var/www/vhosts`.
 - `<env-file>`: optional; inside the domain user's home or the document root, readable by that
