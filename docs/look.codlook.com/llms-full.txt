@@ -4162,6 +4162,8 @@ When the `index.lk` file changes (mtime), FastCGI reloads automatically. No need
 
 > **On Windows you don't need Apache at all** — LOOK's HTTP server is built in (`lk-fcgi.exe --mode http`). This section is for Linux/Plesk deployments that put LOOK behind Apache. See [Windows Installation](#windows-installer) for the native flow.
 
+> **mod_fcgid / FcgidWrapper:** `lk-fcgi.exe` also supports the older stdin/stdout "pipe" model (`FcgidWrapper`, no `--port`), where it trusts `DOCUMENT_ROOT` and the other CGI variables the same way `lk-cgi.exe` does — because Apache itself is assumed to be the only thing on the other end of that pipe. Whatever spawns `lk-fcgi.exe` this way must own that stdin handle exclusively; it must not be a socket or pipe another local user or process can write to.
+
 ### httpd.conf — CGI Mode (Manual)
 
 To run LOOK behind Apache in CGI mode, add the block below inside your Apache `` block (the docroot):
@@ -4192,6 +4194,8 @@ Then restart Apache.
 | `/test.lk`, `/api.lk` | `lk-cgi.exe` runs the file, the output goes back to the browser |
 | `/`, `/about` | The rewrite rule routes to `index.lk` (the router) |
 | `*.html`, `*.css`, `*.js`, images | Apache serves them directly, they don't reach LOOK |
+
+> **DOCUMENT_ROOT confinement:** `lk-cgi` confines `PATH_TRANSLATED`/`SCRIPT_FILENAME` to `DOCUMENT_ROOT` when one is set and usable (not empty, not the filesystem root); when it is absent, the script runs unconfined — `lk-cgi` has no network listener another process could forge `DOCUMENT_ROOT` on, so there is nothing to confine to there. In the `<Directory>` setup above Apache sets it correctly on its own. It can disagree with where the script actually sits under `mod_userdir`, an `Alias`, or a `ScriptAlias` that maps a URL path to a directory outside the vhost's own docroot — confirm `DOCUMENT_ROOT` covers the real script location in those setups, or a script outside it gets rejected (HTTP 400) even though it is legitimate.
 
 ### Ubuntu / Linux Apache
 
@@ -4301,6 +4305,8 @@ WantedBy=multi-user.target
 EOF
 systemctl daemon-reload && systemctl enable look-fcgi && systemctl start look-fcgi
 ```
+
+> **WorkingDirectory is required:** FastCGI confines every script it runs to the process's own working directory, fixed once at startup — a request naming a path outside it falls back to the site's own `index.lk` instead. Without a `WorkingDirectory`, a systemd service starts with `/` as its working directory, and `lk-fcgi` refuses to start there rather than confine to the whole filesystem. One process serves one site; running several site roots from a single `lk-fcgi` process is not supported.
 
 ### Plesk — .htaccess (AllowOverride FileInfo)
 

@@ -129,8 +129,15 @@ Point the proxy at `127.0.0.1`, not at `localhost`.
 To use FastCGI, change the service's `ExecStart` (`sudo systemctl edit --full look`):
 
 ```ini
+WorkingDirectory=/var/www/look
 ExecStart=/usr/local/bin/lk-fcgi --port 9000 --workers 0 --script /var/www/look/index.lk
 ```
+
+`WorkingDirectory` is required: FastCGI confines every script it runs to the process's own
+working directory, fixed once at startup — a request naming a path outside it falls back to the
+site's own `index.lk` instead. Without a `WorkingDirectory` a systemd service starts with `/` as
+its working directory, and `lk-fcgi` refuses to start there rather than confine to the whole
+filesystem. A single `lk-fcgi` process serves one site root; run one process per site.
 
 Then use `fcgi://127.0.0.1:9000/` in Apache's `ProxyPass` (`a2enmod proxy_fcgi`). In nginx, use
 `fastcgi_pass 127.0.0.1:9000;` with `include fastcgi_params;`.

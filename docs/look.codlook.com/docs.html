@@ -4111,6 +4111,8 @@ EVERY subsequent request → dispatch phase:
 
   <div class="callout"><p><strong>On Windows you don't need Apache at all</strong> — LOOK's HTTP server is built in (<code>lk-fcgi.exe --mode http</code>). This section is for Linux/Plesk deployments that put LOOK behind Apache. See <a href="#windows-installer">Windows Installation</a> for the native flow.</p></div>
 
+  <div class="callout warn"><p><strong>mod_fcgid / FcgidWrapper:</strong> <code>lk-fcgi.exe</code> also supports the older stdin/stdout "pipe" model (<code>FcgidWrapper</code>, no <code>--port</code>), where it trusts <code>DOCUMENT_ROOT</code> and the other CGI variables the same way <code>lk-cgi.exe</code> does — because Apache itself is assumed to be the only thing on the other end of that pipe. Whatever spawns <code>lk-fcgi.exe</code> this way must own that stdin handle exclusively; it must not be a socket or pipe another local user or process can write to.</p></div>
+
   <h3>httpd.conf — CGI Mode (Manual)</h3>
   <p>To run LOOK behind Apache in CGI mode, add the block below inside your Apache <code>&lt;Directory&gt;</code> block (the docroot):</p>
   <pre><code>    <span class="cm"># --- LOOK Language CGI ---</span>
@@ -4138,6 +4140,10 @@ EVERY subsequent request → dispatch phase:
     <tr><td><code>/</code>, <code>/about</code></td><td>The rewrite rule routes to <code>index.lk</code> (the router)</td></tr>
     <tr><td><code>*.html</code>, <code>*.css</code>, <code>*.js</code>, images</td><td>Apache serves them directly, they don't reach LOOK</td></tr>
   </table>
+
+  <div class="callout warn">
+    <p><strong>DOCUMENT_ROOT confinement:</strong> <code>lk-cgi</code> confines <code>PATH_TRANSLATED</code>/<code>SCRIPT_FILENAME</code> to <code>DOCUMENT_ROOT</code> when one is set and usable (not empty, not the filesystem root); when it is absent, the script runs unconfined — <code>lk-cgi</code> has no network listener another process could forge <code>DOCUMENT_ROOT</code> on, so there is nothing to confine to there. In the <code>&lt;Directory&gt;</code> setup above Apache sets it correctly on its own. It can disagree with where the script actually sits under <code>mod_userdir</code>, an <code>Alias</code>, or a <code>ScriptAlias</code> that maps a URL path to a directory outside the vhost's own docroot — confirm <code>DOCUMENT_ROOT</code> covers the real script location in those setups, or a script outside it gets rejected (HTTP 400) even though it is legitimate.</p>
+  </div>
 
   <h3>Ubuntu / Linux Apache</h3>
   <pre><code><span class="cm"># mpm_prefork + CGI required</span>
@@ -4311,6 +4317,10 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload &amp;&amp systemctl enable look-fcgi &amp;&amp systemctl start look-fcgi</code></pre>
+
+  <div class="callout warn">
+    <p><strong>WorkingDirectory is required:</strong> FastCGI confines every script it runs to the process's own working directory, fixed once at startup — a request naming a path outside it falls back to the site's own <code>index.lk</code> instead. Without a <code>WorkingDirectory</code>, a systemd service starts with <code>/</code> as its working directory, and <code>lk-fcgi</code> refuses to start there rather than confine to the whole filesystem. One process serves one site; running several site roots from a single <code>lk-fcgi</code> process is not supported.</p>
+  </div>
 
   <h3>Plesk — .htaccess (AllowOverride FileInfo)</h3>
   <pre><code><span class="cm"># /var/www/vhosts/domain.com/httpdocs/.htaccess</span>
