@@ -24,6 +24,9 @@
 set -u
 FCGI="${1:-./build/lk-fcgi}"
 PORT="${2:-7970}"
+# Absolute: the launch below first cd's into a temporary directory, so a relative path here
+# would resolve against that directory instead of the one this script was invoked from.
+case "$FCGI" in /*) ;; *) FCGI="$(pwd)/$FCGI" ;; esac
 command -v python3 >/dev/null 2>&1 || { echo "  (skipped: python3 required)"; exit 0; }
 DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP=$(mktemp -d)
