@@ -7,6 +7,8 @@
 set -u
 LKF="$1"; BASE="${2:-7960}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Absolute: the fcgi-mode branches below launch it with a different cwd (see fcgi_launch()).
+case "$LKF" in /*) ;; *) LKF="$(pwd)/$LKF" ;; esac
 export LOOK_SECRET="${LOOK_SECRET:-look-test-secret-0123456789abcdef0123456789}"
 T=$(mktemp -d); pid=""; bg=""
 trap '{ [ -n "$pid" ] && kill -9 $pid; [ -n "$bg" ] && kill $bg; wait; } 2>/dev/null; rm -rf "$T"' EXIT
@@ -32,7 +34,9 @@ for mode in http fcgi; do
     echo "== lk-fcgi ($mode): SIGTERM while a request is running"
     port=$BASE; BASE=$((BASE + 1))
     if [ $mode = http ]; then "$LKF" --mode http --port $port --workers 2 "$T/app.lk" > "$T/srv.log" 2>&1 & pid=$!
-    else "$LKF" --port $port --workers 2 "$T/app.lk" > "$T/srv.log" 2>&1 & pid=$!; fi
+    # fcgi mode confines script resolution to the process's cwd (see fcgi_main.cpp resolve_script):
+    # run it from $T so SCRIPT_FILENAME/DOCUMENT_ROOT=$T/app.lk resolves inside the root.
+    else ( cd "$T" && exec "$LKF" --port $port --workers 2 "app.lk" ) > "$T/srv.log" 2>&1 & pid=$!; fi
     q() { if [ $mode = http ]; then curl -s -m "${2:-5}" "http://127.0.0.1:$port$1"
           else timeout "${2:-5}" python3 "$HERE/fcgi_get.py" $port "$1" "$T/app.lk" 2>/dev/null | tail -1; fi; }
     up=""; for i in $(seq 1 50); do [ "$(q /fast 1)" = ok ] && { up=1; break; }; sleep 0.2; done
@@ -58,7 +62,7 @@ PY
     after="$(q /fast 1)"
     # The port is released immediately: while the old process finishes the long request a new one starts on the same port (restart/deploy).
     if [ $mode = http ]; then "$LKF" --mode http --port $port --workers 2 "$T/app.lk" > "$T/srv2.log" 2>&1 & pid2=$!
-    else "$LKF" --port $port --workers 2 "$T/app.lk" > "$T/srv2.log" 2>&1 & pid2=$!; fi
+    else ( cd "$T" && exec "$LKF" --port $port --workers 2 "app.lk" ) > "$T/srv2.log" 2>&1 & pid2=$!; fi
     second=""; for i in $(seq 1 20); do [ "$(q /fast 1)" = ok ] && { second=ok; break; }; sleep 0.1; done
     old_alive=$(kill -0 $pid 2>/dev/null && echo yes || echo no)
     kill -9 $pid2 2>/dev/null; wait $pid2 2>/dev/null
