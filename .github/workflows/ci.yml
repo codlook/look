@@ -1069,6 +1069,11 @@ jobs:
           cd cpp
           bash tests/before_route_path_canon_test.sh build/lk-fcgi 7916
 
+      - name: before_route() applies in --mode http, FastCGI and CGI
+        run: |
+          cd cpp
+          bash tests/before_route_modes_test.sh build/lk-fcgi build/lk-cgi
+
       # runtime::stats() gözlemlenebilirlik sayaçları — request_count/errors_5xx/latency/db_pool.
       # request_count bir kez web'de 0'a kırılmıştı (setup interpreter vs VM yolu). Kendinden-ayırt-edici
       # delta assertion'ları: sayaç no-op'a kırılırsa değer düz kalır → RED (sabote→0 delta doğrulandı).

@@ -2403,7 +2403,9 @@ void Interpreter::dispatch_routes() {
 
     // before_route middleware'leri sırayla çalıştır
     // stop() → RouteStopException → route atlanır, response zaten set edilmiş
-    for (auto& mw : before_route_registry_) {
+    // Iterate a copy: a guard that calls before_route() must not invalidate the loop.
+    const std::vector<Value> guards = before_route_registry_;
+    for (auto& mw : guards) {
         try {
             invoke(mw, {});
         } catch (const RouteStopException&) {

@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string>
 #include <cstring>
@@ -85,6 +86,43 @@ static std::string read_file(const fs::path& path) {
     return std::string(std::istreambuf_iterator<char>(f), {});
 }
 
+
+// ── before_route detection ───────────────────────────────────────────────────
+
+// True when the script, or any file it brings in with `use`, names before_route. Tokens are
+// scanned (not the AST) so that nesting cannot hide a call. An unreadable or unlexable file
+// counts as true: the two-pass path is the one that enforces the guards.
+static bool uses_before_route(const fs::path& file, std::set<std::string>& seen) {
+    std::error_code ec;
+    if (!seen.insert(fs::weakly_canonical(file, ec).string()).second) return false;
+    try {
+        look::Lexer lexer(read_file(file));
+        const auto tokens = lexer.scan_tokens();
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            const auto& t = tokens[i];
+            if (t.type == look::TokenType::IDENT && t.lexeme == "before_route") return true;
+            if (t.type != look::TokenType::USE || i + 1 >= tokens.size()) continue;
+            const auto& next = tokens[i + 1];
+            fs::path module;
+            if (next.type == look::TokenType::STRING && next.literal) {
+                module = file.parent_path() / *next.literal;
+            } else {
+                const char* home = std::getenv("HOME");
+#ifdef _WIN32
+                home = std::getenv("USERPROFILE");
+                if (!home) home = std::getenv("HOMEDRIVE");
+#endif
+                if (!home) continue;
+                module = fs::path(home) / ".look" / "modules" / next.lexeme / (next.lexeme + ".lk");
+                if (!fs::exists(module, ec)) continue;   // a built-in module
+            }
+            if (uses_before_route(module, seen)) return true;
+        }
+    } catch (const std::exception&) {
+        return true;
+    }
+    return false;
+}
 
 // ── Resolve script path ───────────────────────────────────────────────────────
 
@@ -270,8 +308,23 @@ int main(int argc, char* argv[]) {
         interp.set_web_context(&web);
         interp.set_file(script_path);
 
+        // With before_route() the guards must all be known before any handler runs, wherever
+        // they are declared: register first, then dispatch, as --mode http and FastCGI do.
+        // Scripts without it keep running each route() as it is reached.
+        std::set<std::string> scanned;
+        const bool guarded = uses_before_route(script, scanned);
+        interp.set_setup_mode(guarded);
+        bool dispatched = false;
+
         try {
             interp.interpret(*program);
+            if (guarded && interp.has_routes()) {
+                interp.set_setup_mode(false);
+                dispatched = true;
+                interp.dispatch_routes();
+            }
+        } catch (const look::RouteStopException&) {
+            // stop() in a handler: send the response built so far
         } catch (const look::RouteMatchedException&) {
             // Normal — route() flow control
         } catch (const look::ExitException&) {
@@ -287,7 +340,7 @@ int main(int argc, char* argv[]) {
         // ── 404 handler ───────────────────────────────────────────────────────
         // route() kullanilmis ama hicbiri eslesmediyse
         bool used_routing = (source.find("route(") != std::string::npos);
-        if (used_routing && !web.route_matched) {
+        if (!dispatched && used_routing && !web.route_matched) {
             web.set_status(404);
             // route("404", callback) tanimli mi?
             try {

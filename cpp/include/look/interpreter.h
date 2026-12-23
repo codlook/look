@@ -562,6 +562,7 @@ public:
     // Warm start dispatch: kayitli route'lardan eslesen handler'i cagir
     // web_ctx_ onceden set_web_context() ile atanmis olmali.
     void dispatch_routes();
+    bool has_routes() const { return !route_registry_.empty(); }
 
     Value invoke(const Value& fn, std::vector<Value> args);
     Value get_global(const std::string& name) {
