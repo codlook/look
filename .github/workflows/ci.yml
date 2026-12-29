@@ -996,6 +996,18 @@ jobs:
           if timeout 30 /tmp/fcgi_posctl; then echo "::error::POSCTL dişsiz"; exit 1; \
           else echo "POSCTL ASan yakaladı (beklenen)"; fi
 
+      # request::path() -- the single definition every path consumer reads (the VM router,
+      # interpreter.cpp's own CGI matcher, literal route segments, the log). Decode scope vector by
+      # vector, plus the property that makes the output a canonical form (decoding runs to a fixed
+      # point). The sweep also runs against the single-pass decoder, which must FAIL it: a property
+      # test nothing can fail is not evidence. Under ASan/UBSan, and it finishes in milliseconds.
+      - name: "request::path() decode scope and fixed point (unit + swept property)"
+        run: |
+          cd cpp
+          g++ -std=c++20 -Iinclude -Wall -Wextra -Werror -fsanitize=address,undefined \
+            -fno-sanitize-recover=all tests/url_path_canon_unit.cpp -o /tmp/url_path_canon_unit
+          timeout 60 /tmp/url_path_canon_unit
+
       # WebSocket frame-decode (seam tablo, ASan/UBSan) — untrusted-NETWORK yüzeyi.
       # Parser adversarial turu: decode_frame'in birim-guard'ı yoktu. Güvenlik (mask
       # zorunlu, 16MB cap, kontrol-frame ≤125+FIN) + RFC 6455 §5.2 konformans fix'i

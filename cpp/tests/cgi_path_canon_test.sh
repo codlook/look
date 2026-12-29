@@ -19,7 +19,7 @@ route("GET", "/admin", [$guard], function() { response::text("ADMIN-OK") })
 route("GET", "/public", function() { response::text("PUBLIC-OK") })
 LK
 
-for path in "/index.lk/admin" "/index.lk//admin/" "/index.lk/admin/"; do
+for path in "/index.lk/admin" "/index.lk//admin/" "/index.lk/admin/" "/index.lk/%61dmin" "/index.lk/%%36%31dmin"; do
     out=$(REQUEST_METHOD=GET PATH_TRANSLATED="$TMP/index.lk" PATH_INFO="$path" "$CGI" < /dev/null 2>&1)
     check "PATH_INFO=$path is canonicalized before the route-level guard sees it (403)" "403" "$out"
 done

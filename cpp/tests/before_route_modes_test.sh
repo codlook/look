@@ -33,7 +33,7 @@ route("GET", "/public", function() { response::text("PUBLIC-OK") })
 EOF2
 up
 for mode in http fcgi cgi; do
-    for p in /admin/x //admin/x /admin/x/; do
+    for p in /admin/x //admin/x /admin/x/ /%61dmin/x /%%36%31dmin/x; do
         st=$(tm_req "$mode" GET "$p"); check "[$mode] guard stops $p" "$st $(body)" '403 {"error":"blocked"}'
     done
     st=$(tm_req "$mode" GET /public); check "[$mode] other paths pass" "$st $(body)" "200 PUBLIC-OK"

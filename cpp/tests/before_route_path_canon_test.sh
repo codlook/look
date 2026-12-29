@@ -57,6 +57,15 @@ chk "/export"           "$(code /export)"           403
 chk "/export/"          "$(code /export/)"          403
 chk "//export"          "$(code //export)"          403
 
+# The same rule for percent-encoding: request::path() is decoded to a fixed point, so a literal
+# route segment spelled with escapes reaches the same guard. A double-encoded spelling must NOT
+# decode (one layer only), which is what the 404 row below pins down.
+chk "/%61dmin/x"              "$(code /%61dmin/x)"              403
+chk "/%%36%31dmin/x"          "$(code /%%36%31dmin/x)"          403
+chk "/%%%33%36%%33%31dmin/x"  "$(code /%%%33%36%%33%31dmin/x)"  403
+chk "/%65xport"               "$(code /%65xport)"               403
+chk "/%2561dmin/x (stays encoded)" "$(code /%2561dmin/x)"       404
+
 body="$(curl -s "$B//echo?a=1&b=2")"
 [ "$body" = "/echo" ] && echo "  OK   //echo canonicalizes to /echo" || { echo "  FAIL //echo: got [$body]"; fail=1; }
 body2="$(curl -s "$B/echo?a=//b")"
