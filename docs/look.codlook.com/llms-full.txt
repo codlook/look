@@ -4311,7 +4311,7 @@ A request that is running during a reload finishes on the program it started wit
 
 > **On Windows you don't need Apache at all** — LOOK's HTTP server is built in (`lk-fcgi.exe --mode http`). This section is for Linux/Plesk deployments that put LOOK behind Apache. See [Windows Installation](#windows-installer) for the native flow.
 
-> **mod_fcgid / FcgidWrapper:** `lk-fcgi.exe` also supports the older stdin/stdout "pipe" model (`FcgidWrapper`, no `--port`), where it trusts `DOCUMENT_ROOT` and the other CGI variables the same way `lk-cgi.exe` does — because Apache itself is assumed to be the only thing on the other end of that pipe. Whatever spawns `lk-fcgi.exe` this way must own that stdin handle exclusively; it must not be a socket or pipe another local user or process can write to.
+> **mod_fcgid / FcgidWrapper:** `lk-fcgi.exe` also runs under the older `FcgidWrapper` model (no `--port`). There the web server hands it the FastCGI listen socket as fd 0 and `lk-fcgi.exe` accepts connections on it itself; handed a plain pipe on fd 0 instead, it reads requests straight from it. Either way it trusts `DOCUMENT_ROOT` and the other CGI variables the same way `lk-cgi.exe` does — because the web server itself is assumed to be the only thing on the other end. Whatever spawns `lk-fcgi.exe` this way must own that fd 0 exclusively; it must not be a socket or pipe another local user or process can write to. Its permissions are the boundary: mod_fcgid already creates the socket in its `FcgidIPCDir` mode `0700`, owned by the user the server runs as, and that user can start `lk-fcgi.exe` directly anyway. Wire up fd 0 yourself and you must match that.
 
 ### httpd.conf — CGI Mode (Manual)
 

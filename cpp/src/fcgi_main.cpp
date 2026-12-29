@@ -1000,32 +1000,85 @@ int main(int argc, char* argv[]) {
         }
         if (look::shutdown::requested()) look::shutdown::finish(0);
     } else {
-        // ── stdin/stdout mode — mod_fcgid, a single thread is enough ────────────────
+        // ── fd 0 — a FastCGI listen socket (mod_fcgid/FcgidWrapper, spawn-fcgi) or a plain pipe ──
+        // The FastCGI spec hands the application FCGI_LISTENSOCK_FILENO (fd 0) as a LISTENING socket:
+        // the web server accepts nothing on the application's behalf, the application calls accept()
+        // itself. This branch used to read fd 0 as if it were already a connected stream, which is only
+        // true when something feeds the process a real pipe (what the repo's own pipe-mode test does).
+        // Under real mod_fcgid the first read therefore hit a listening socket, returned nothing, and
+        // the process exited within a millisecond -- Apache logged "End of script output before headers"
+        // and served 500, so LOOK did not run under FcgidWrapper at all. Decide from the fd itself
+        // rather than from a flag: getsockopt(SO_ACCEPTCONN) fails with ENOTSOCK for a pipe and reports
+        // 0 for an already-connected socket, so only a real listening socket takes the accept() path
+        // and the pipe behaviour stays bit-for-bit what it was.
+        bool listen_mode = false;
+#ifndef _WIN32
+        { int v = 0; socklen_t vl = sizeof(v);
+          if (::getsockopt(STDIN_FILENO, SOL_SOCKET, SO_ACCEPTCONN, &v, &vl) == 0 && v != 0)
+              listen_mode = true; }
+#endif
         look::Logger::instance().log(look::LogLevel::LOG_INFO, "FCGI",
-            "look-fcgi pipe mode — waiting for requests via stdin/stdout");
+            listen_mode ? "look-fcgi FastCGI socket mode — accepting on fd 0 (mod_fcgid)"
+                        : "look-fcgi pipe mode — waiting for requests via stdin/stdout");
 
-        look::FcgiConn conn;
-        look::FcgiRequest req;
         // Graceful shutdown: a signal arriving while waiting for a request exits immediately; a signal arriving while a request is being processed
         // lets the request finish, then exits (lock: there is no race between the two).
         static std::mutex pipe_mtx;
         static bool pipe_busy = false;
-        look::shutdown::on_begin([] {
+        look::shutdown::on_begin([listen_mode] {
             std::lock_guard<std::mutex> lk(pipe_mtx);
+#ifndef _WIN32
+            // Wake the accept() the process is parked in; the loop below then sees the flag and leaves.
+            if (listen_mode) ::shutdown(STDIN_FILENO, SHUT_RDWR);
+#else
+            (void)listen_mode;
+#endif
             if (!pipe_busy) look::shutdown::finish(0);
         });
-        while (conn.accept(req)) {
-            {
-                std::lock_guard<std::mutex> lk(pipe_mtx);
-                if (look::shutdown::requested()) look::shutdown::finish(0);
-                pipe_busy = true;
+
+        // One request loop for both shapes: a pipe carries every request of the process lifetime, an
+        // accepted socket carries one or more and then closes -- either way accept() returning false
+        // is the end of that connection.
+        auto serve = [](look::FcgiConn& conn) {
+            look::FcgiRequest req;
+            while (conn.accept(req)) {
+                {
+                    std::lock_guard<std::mutex> lk(pipe_mtx);
+                    if (look::shutdown::requested()) look::shutdown::finish(0);
+                    pipe_busy = true;
+                }
+                handle_request(req, conn);
+                {
+                    std::lock_guard<std::mutex> lk(pipe_mtx);
+                    pipe_busy = false;
+                    if (look::shutdown::requested()) look::shutdown::finish(0);
+                }
             }
-            handle_request(req, conn);
-            {
-                std::lock_guard<std::mutex> lk(pipe_mtx);
-                pipe_busy = false;
-                if (look::shutdown::requested()) look::shutdown::finish(0);
+        };
+
+#ifndef _WIN32
+        if (listen_mode) {
+            // mod_fcgid sends one request at a time to a process, so a single thread is still enough.
+            static const int idle_s = [] {
+                const char* e = std::getenv("LOOK_HTTP_IDLE_MS");
+                long ms = (e && *e) ? std::atol(e) : 30000L;
+                return (int)std::max(1L, ms / 1000);
+            }();
+            while (!look::shutdown::requested()) {
+                int client = ::accept(STDIN_FILENO, nullptr, nullptr);
+                if (client < 0) {
+                    if (errno == EINTR && !look::shutdown::requested()) continue;
+                    break;
+                }
+                look::FcgiConn conn(client);
+                conn.set_read_timeout(idle_s);   // an idle connection must not pin the process
+                serve(conn);
             }
+        } else
+#endif
+        {
+            look::FcgiConn conn;
+            serve(conn);
         }
     }
 
