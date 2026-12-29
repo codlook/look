@@ -23,7 +23,7 @@ namespace look {
 
 [[noreturn]] void look_nesting_error() {
     throw std::runtime_error("Value nested too deeply: more than " + std::to_string(LOOK_MAX_NESTING) +
-        " levels of arrays/structs inside each other (keep deep data flat, e.g. a list of rows with parent ids)");
+        " levels of arrays, structs or closures inside each other (keep deep data flat, e.g. a list of rows with parent ids)");
 }
 
 // ── Non-recursive release (ValueArray / Closure destructor) ──────────────────

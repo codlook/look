@@ -197,7 +197,12 @@ private:
         }
         if (type_ == BYTECODE_FN && ptr_val) {
             // Closure → clone transitively (if a cloner is registered). Otherwise shallow (old behavior).
-            if (auto h = bc_fn_cloner()) return h(*this, visited);
+            // The guard belongs HERE, sharing the counter with the array/struct branches
+            // above, not inside the cloner: a chain alternating closure -> captured array ->
+            // closure spends C++ stack on every link, so a counter that only saw closures
+            // would let the same walk run past the limit. This branch had no bound at all,
+            // while every other branch of the same walk had one.
+            if (auto h = bc_fn_cloner()) { NestingGuard g; return h(*this, visited); }
         }
         return *this; // scalar, channel, ws, sse — a shallow copy is enough (sharing is intentional)
     }
@@ -240,7 +245,8 @@ private:
                 return make_struct(std::move(v));
             }
             case BYTECODE_FN:
-                if (ptr_val) { if (auto h = bc_fn_cloner()) return h(*this, visited); }
+                // Same guard, same shared counter as the ARRAY/STRUCT branches above.
+                if (ptr_val) { if (auto h = bc_fn_cloner()) { NestingGuard g; return h(*this, visited); } }
                 return *this;
         }
         return *this; // unreachable — all Types are covered (NO default: a new type -> -Wswitch)

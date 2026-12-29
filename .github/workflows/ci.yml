@@ -1102,6 +1102,10 @@ jobs:
           bash tests/value_nesting_test.sh ./build/lk ./build/lk-fcgi
           bash tests/call_depth_test.sh ./build/lk ./build/lk-fcgi
           bash tests/concurrent_recursion_memory_test.sh ./build/lk-fcgi
+          # Copying a deep value (cache::set / send / parallel) is bounded by the SAME counter
+          # whether the links are arrays, structs or closures -- the closure branch used to have
+          # no bound while the others did.
+          bash tests/clone_depth_test.sh ./build/lk
 
       # Concurrent writers to one SQLite database: until 1.0.20 some of them lost their turn,
       # waited past the busy timeout and got a 500 "database is locked" (the row was not written).
