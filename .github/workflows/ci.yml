@@ -276,6 +276,14 @@ jobs:
           cd cpp
           bash tests/type_of_is_consistency_test.sh ./build/lk ./build/lk-fcgi
 
+      # Expression iota, route::matched, the global is_* predicates, and --check agreeing with what
+      # runs for every bare name: all documented, none worked.
+      - name: Documented built-ins do what the docs say
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/documented_builtins_test.sh ./build/lk ./build/lk-fcgi
+
       # An element assignment used as an expression yields the element (1.0.12).
       - name: Element assignment as an expression
         timeout-minutes: 10
@@ -1465,7 +1473,7 @@ jobs:
           # Every LOOK example in the public docs must parse (`lk --check`). A clean-room dogfood
           # found the first example failed to parse and route snippets used a `:id` form that
           # 404s — none caught by any guard. This closes that class. See docs_examples_check.py.
-          python3 tests/docs_examples_check.py build/lk ../docs/look.codlook.com/docs.html ../docs/look.codlook.com/index.html
+          python3 tests/docs_examples_check.py build/lk ../docs/look.codlook.com/docs.html ../docs/look.codlook.com/index.html ../docs/look.codlook.com/llms-full.txt ../docs/look.codlook.com/llms.txt ../README.md ../docs/*.md
           bash tests/route_param_decode.sh build/lk-fcgi   # path params URL-decoded
 
       # HTTP hardening runtime — request smuggling (double-CL/TE-variant/obs-fold) +

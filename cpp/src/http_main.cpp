@@ -6,6 +6,7 @@
 // The existing --mode fcgi (default) does not change at all.
 // The same .lk code runs in both modes.
 
+#include "look/type_predicates.h"   // is_int ... is_function
 #include "look/num_ops.h"   // abs/floor/ceil/round single definition
 #include "look/read_stream.h"   // read_stream — read the file in one go
 #include "look/builtins.h"
@@ -524,6 +525,8 @@ static void bind_scalar_builtins(std::vector<look::BuiltinFn>& t) {
     t[BI("string")] = [](std::vector<look::Value>& args) -> look::Value {   // same as str
         return look::Value(args.empty() ? "" : args[0].to_string());
     };
+    for (const auto& p : look::type_predicates())
+        t[BI(p.name)] = [p](std::vector<look::Value>& args) { return look::type_predicate(p.name, p.type, args); };
     t[BI("strlen")] = [](std::vector<look::Value>& args) -> look::Value {
         return look::Value(args.empty() ? 0 : (int)args[0].to_string().size());
     };
@@ -1658,8 +1661,8 @@ void look_app_dispatch(look::WebContext& web, std::ostringstream& output,
                     for (const auto& [k, v] : mp) { s(k); s(v); }
                 };
                 s(w.method); s(w.path); s(w.query_string); s(w.body); s(w.remote_addr); s(w.content_type);
-                s(w.host); s(w.csrf_base); s(w.csrf_exempt_rule);
-                b.push_back(w.is_https ? 1 : 0); b.push_back(w.route_matched ? 1 : 0);
+                s(w.host); s(w.csrf_base); s(w.csrf_exempt_rule); s(w.matched_route);
+                b.push_back(w.is_https ? 1 : 0);
                 m(w.get_params); m(w.post_params); m(w.cookies_in); m(w.headers_in); m(w.route_params);
                 b.shrink_to_fit();
                 return b;
@@ -1672,8 +1675,8 @@ void look_app_dispatch(look::WebContext& web, std::ostringstream& output,
                     for (uint32_t k = 0; k < n; ++k) { std::string key = u(); mp.emplace_hint(mp.end(), std::move(key), u()); }
                 };
                 w.method = u(); w.path = u(); w.query_string = u(); w.body = u(); w.remote_addr = u(); w.content_type = u();
-                w.host = u(); w.csrf_base = u(); w.csrf_exempt_rule = u();
-                w.is_https = b[i++] != 0; w.route_matched = b[i++] != 0;
+                w.host = u(); w.csrf_base = u(); w.csrf_exempt_rule = u(); w.matched_route = u();
+                w.is_https = b[i++] != 0;
                 m(w.get_params); m(w.post_params); m(w.cookies_in); m(w.headers_in); m(w.route_params);
             };
             // Origin of the callback: the handshake request (packed; empty for SSE) + the generation it was registered in.

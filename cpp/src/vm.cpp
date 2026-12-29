@@ -357,6 +357,7 @@ void VM::dispatch_routes(const std::string& method, const std::string& path) {
         if (m != method && m != "*") continue;
         std::vector<Value> params;
         if (route_match(p, path, params)) {
+            if (web_ctx_) web_ctx_->matched_route = p;   // route::matched(), from the route's middleware on
             // Run the route-level middlewares
             bool stopped = false;
             for (auto* mw : entry.middlewares) {

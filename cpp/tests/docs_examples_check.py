@@ -7,7 +7,9 @@
 # route snippets used a `:id` param form that silently 404s — none of it caught by any guard.
 # This closes that class: extract <pre><code> blocks, keep the LOOK ones, run `lk --check`.
 #
-# Usage: python3 docs_examples_check.py <lk-binary> <html...>
+# In a text or markdown file the ```lk blocks are checked.
+#
+# Usage: python3 docs_examples_check.py <lk-binary> <html|txt|md...>
 import re, html, sys, subprocess, tempfile, os
 
 lk = sys.argv[1]
@@ -40,6 +42,9 @@ def looks_like_look(t):
 blocks = []
 for f in files:
     src = open(f, encoding='utf-8').read()
+    if not f.endswith('.html'):
+        blocks += [(f, m.group(1)) for m in re.finditer(r'^```lk\n(.*?)^```', src, re.S | re.M)]
+        continue
     for m in re.finditer(r'<pre><code>(.*?)</code></pre>', src, re.S):
         # strip only real HTML tags (start with a letter or /); a bare `<`/`<=`/`<<` in code
         # is NOT a tag and must survive, or `$price <= 0` becomes `$price 0` — a false failure.
@@ -64,16 +69,17 @@ for f, t in blocks:
     if r.returncode != 0:
         out = (r.stdout + r.stderr).decode('utf-8', 'replace').strip().replace('\n', ' ')
         snippet = '\n    '.join(t.strip().splitlines()[:5])
-        # A parser/lexer error means the documented code is wrong and will not run for anyone.
-        # An "Undefined function/variable" means the block references a helper defined elsewhere
+        # Any error means the documented code is wrong and will not run for anyone. (Only "Expect" /
+        # "Unexpected" used to count: the untyped struct fields, "field 'name' needs a type", passed.)
+        # The exceptions: an unknown module is a package that is not installed here, and
+        # "Undefined function/variable" means the block references a helper defined elsewhere
         # (an illustrative fragment) — real, but not a syntax bug, so warn instead of failing CI.
-        syntax = ("Expect" in out or "Unexpected" in out)
-        if syntax:
+        if not any(e in out for e in ("Undefined function", "Undefined variable", "Unknown module")):
             fails += 1
-            print(f"SYNTAX FAIL [{os.path.basename(f)}]  {out}\n    {snippet}\n")
+            print(f"FAIL [{os.path.basename(f)}]  {out}\n    {snippet}\n")
         else:
             warns += 1
             print(f"warn (fragment?) [{os.path.basename(f)}]  {out}")
 
-print(f"\ndocs examples: {checked} LOOK block(s) checked, {fails} syntax failure(s), {warns} warning(s)")
+print(f"\ndocs examples: {checked} LOOK block(s) checked, {fails} failure(s), {warns} warning(s)")
 sys.exit(1 if fails else 0)

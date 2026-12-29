@@ -14,7 +14,9 @@
 // .lkc bytecode caches -- inserting in the middle breaks all caches). For "mod::fn" nothing
 // else is needed; for a special name, add a lambda in http_main.
 
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace look {
@@ -38,6 +40,14 @@ int builtin_index(const std::string& name);
 // WHY: the compiler dispatches a bare builtin BEFORE a user function ->
 // `function config() {...}` silently became dead code. Now it is an error at definition time.
 bool is_reserved_builtin(const std::string& name);
+
+// Short names the compiler turns into another built-in: len -> count, json -> json::encode ...
+const std::unordered_map<std::string, std::string>& builtin_aliases();
+
+// Every bare name a program can call without `use` and without defining it. `lk --check` and
+// look::check read this one list, so they cannot accept a name that fails when the program runs
+// (tests/documented_builtins_test.sh runs every one of them).
+const std::set<std::string>& callable_bare_names();
 
 // A builtin's effect -- EVERY builtin_names() entry MUST be classified (CI:
 // tests/builtin_effect_table_test.sh; a new unclassified builtin -> red). Consumer: the rule

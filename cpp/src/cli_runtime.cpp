@@ -1,6 +1,7 @@
 // cli_runtime.cpp — command-line VM environment: builtin table + callback bindings.
 // `lk` (main.cpp) and `lk test` (test_runner.cpp) use the SAME table — tests exercise the environment
 // the program actually runs in (single engine, step 6).
+#include "look/type_predicates.h"   // is_int ... is_function
 #include "look/num_ops.h"   // abs/floor/ceil/round single definition
 #include "look/cli_runtime.h"
 #include "look/value_path.h"   // value_push_not_map — push-to-dictionary error (single definition)
@@ -59,6 +60,8 @@ std::vector<look::BuiltinFn> build_cli_builtins(look::RuntimeHost& interp, std::
     };
     b[9] = b[5];  // string alias
     b[22] = [](std::vector<Value>&) -> Value { return Value(); };  // route — no dispatch in the CLI
+    for (const auto& p : look::type_predicates())
+        b[BI(p.name)] = [p](std::vector<Value>& a) { return look::type_predicate(p.name, p.type, a); };
     b[BI("strlen")] = [](std::vector<Value>& a) -> Value { return Value(a.empty() ? 0 : (int)a[0].to_string().size()); };
     b[BI("abs")] = [](std::vector<Value>& a) -> Value { if (a.empty()) return Value(0); return num_abs(a[0]); };   // look/num_ops.h
     b[BI("max")] = [](std::vector<Value>& a) -> Value { for (auto& x : a) look::value_list_only(x, "max()"); return num_extreme(a, true); };    // look/num_ops.h

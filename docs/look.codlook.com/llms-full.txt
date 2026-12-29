@@ -126,7 +126,7 @@ route("GET", "/", function() {
 })
 route("GET", "/posts/{id}", function($id) use ($conn) {
     $rows = db::query($conn, "SELECT * FROM posts WHERE id=?", [$id])
-    if (count($rows) == 0) { response::status(404) print("Not found") return }
+    if (count($rows) == 0) { response::status(404); print("Not found"); return }
     print(json::encode($rows[0]))
 })
 route("404", function() {
@@ -331,13 +331,15 @@ $out = array::map([1, 2, 3], $double)   # [2, 4, 6]
 
 ### Checking a value's type
 
-Use `type::of()` to read a value's type name, or a predicate to test one. Predicates come in a global form (`is_int`) and a namespaced form (`type::is_int`) — they are identical.
+Use `type::of()` to read a value's type name, or a predicate to test one. Predicates come in a global form (`is_int`) and a namespaced form (`type::is_int`) — they are identical. The global form needs no `use`; `type::` needs `use type`.
 
 ```lk
-type::of(42)          # "int"
-type::of("hi")        # "string"
-type::of([1, 2])     # "array"
-type::of(fn() => 0)  # "function"
+use type
+
+print(type::of(42))          # "int"
+print(type::of("hi"))        # "string"
+print(type::of([1, 2]))     # "array"
+print(type::of(fn() => 0))  # "function"
 
 if (is_int($x)) { }             # global predicate
 if (type::is_array($x)) { }    # same, namespaced
@@ -398,8 +400,8 @@ const {
     LARGE                 # 20 (iota=2 → 2*10)
 }
 
-# Entries without a value re-evaluate the previous expression with the new iota
-# (identical to Go's behavior)
+# An entry without a value repeats the last expression that used iota, with the next iota.
+# iota counts the entries that use it: a plain value in between does not advance it.
 ```
 
 ### Constant Values (without iota)
@@ -430,8 +432,8 @@ const {
 }
 
 struct User {
-    name
-    role: "member"
+    name string
+    role string = "member"
 }
 
 $admin = User{name: "Can", role: ROLE_ADMIN}
@@ -725,7 +727,7 @@ while ($i < 5) {
 ### for
 
 ```lk
-for ($i = 0 $i < 10 $i++) {
+for ($i = 0; $i < 10; $i++) {
     print("{$i}\n")
 }
 ```
@@ -934,19 +936,21 @@ Inspired by Go, struct is designed purely for grouping data, without inheritance
 
 ### Definition
 
+Every field has a type: `int`, `float`, `string`, `bool`, `array`, `map`, `fn`, `any` or another struct. A leading `?` also accepts `null`. A value of another type is an error, when the struct is created and on every later assignment; only an `int` written to a `float` field is converted.
+
 ```lk
 struct User {
-    name
-    age
-    email
+    name  string
+    age   int
+    email string
 }
 
 # Fields with default values
 struct Product {
-    name
-    price: 0.0
-    stock:  0
-    active: true
+    name   string
+    price  float = 0.0
+    stock  int = 0
+    active bool = true
 }
 ```
 
@@ -961,7 +965,7 @@ print($u.age)  # 30
 $u.name = "Mehmet"
 print($u.name)  # Mehmet
 
-# Unspecified fields take the default value
+# Unspecified fields take the default value; without a default, the zero value of the type
 $pr = Product{name: "Burger"}
 print($pr.price)  # 0
 print($pr.active)  # true
@@ -971,13 +975,13 @@ print($pr.active)  # true
 
 ```lk
 struct Address {
-    city
-    district
+    city     string
+    district string
 }
 
 struct User {
-    name
-    address
+    name    string
+    address Address
 }
 
 $k = User{name: "Ali", address: Address{city: "Istanbul", district: "Kadıköy"}}
@@ -986,7 +990,7 @@ print($k.address.city)  # Istanbul
 
 ### Nested & Chained Assignment
 
-You can assign through a chained path — nested struct fields, array elements, and assoc values all update in place (structs and arrays are reference types):
+You can assign through a chained path — nested struct fields, array elements, and assoc values all update in place. Only the variable you write through changes: arrays, maps and structs are values, so a copy keeps its own data:
 
 ```lk
 $k.address.city = "Ankara"          # nested struct field
@@ -1025,7 +1029,7 @@ print(json::encode($u))
 > **Design Decisions**
  Structs have no methods — on purpose. Behavior is defined with separate functions (`function greet($u) { ... }`).
  No inheritance, interfaces or visibility — simplicity is preserved.
- No type coercion — fields take dynamic types.
+ Fields are typed: a value of another type is an error, not a conversion (except `int` to `float`). Use `any` for a field that takes every value.
 
 > **Where struct fits — and where it doesn't**
 `struct` is for fixed-shape internal data you construct yourself. LOOK's web flow is assoc-centric end to end: a DB row (`db::query`), `request::` input, templates (`{$row.field}`) and `json::encode` all speak assoc. Turning a DB row into a struct means mapping every field by hand (`User{name: $row["name"], …}`) — there is no reflection to populate it automatically, so it is *more* code with no gain in a CRUD flow. Keep assoc for data coming from the outside (DB, request, JSON); reach for `struct` when you have internal data whose shape is fixed and known.
@@ -1168,6 +1172,8 @@ try {
 Runtime statistics — to monitor memory usage and request count:
 
 ```lk
+use runtime
+
 route("GET", "/monitor", function() {
     print(json::encode(runtime::stats()))
 })
@@ -1494,7 +1500,7 @@ route() itself is a built-in, but the `route::` module gives access to informati
 | Function | Description |
 | --- | --- |
 | route::param("k") | URL parameter — same as `request::param()` |
-| route::matched() | Returns the matched route pattern as a string |
+| route::matched() | Returns the pattern of the matched route as a string, `"/product/{id}"`; `null` before a route matches (in `before_route`) and in the `404` handler |
 
 ```lk
 route("GET", "/product/{id}", function($id) {
@@ -3468,7 +3474,7 @@ $products = [
 $expensive   = array::find($products, function($u) { return $u["price"] > 100 })
 print($expensive["name"])  # Pizza
 
-$has_cheap = array::any($products, function($u) { return $u["price"] 50 })
+$has_cheap = array::any($products, function($u) { return $u["price"] < 50 })
 print($has_cheap ? "has cheap" : "no cheap")  # has cheap
 
 $all_positive = array::all($products, function($u) { return $u["price"] > 0 })
@@ -3566,16 +3572,16 @@ $date = date::parse("09.06.2026", "d.m.Y")  # "2026-06-09"
 $date = date::parse("09/06/26", "d/m/y")  # "2026-06-09"
 
 # Add / Sub
-date::add("2026-06-09", 7, "day")  # "2026-06-16"
-date::add("2026-06-09", 1, "month")  # "2026-07-09"
-date::sub("2026-06-09", 1, "year")  # "2025-06-09"
+print(date::add("2026-06-09", 7, "day"))  # "2026-06-16"
+print(date::add("2026-06-09", 1, "month"))  # "2026-07-09"
+print(date::sub("2026-06-09", 1, "year"))  # "2025-06-09"
 
 # Diff
 $day_diff = date::diff("2026-12-31", "2026-06-09", "day")  # 205
 
 # Validation
-date::is_valid("2026-02-29")  # false — 2026 is not a leap year
-date::is_valid("2024-02-29")  # true
+print(date::is_valid("2026-02-29"))  # false — 2026 is not a leap year
+print(date::is_valid("2024-02-29"))  # true
 ```
 
 ```lk
@@ -3939,7 +3945,7 @@ $plain   = html::strip($html_content)
 
 ## runtime::
 
-Runtime statistics. No `use` required — always active.
+Runtime statistics. Needs `use runtime`.
 
 | Function | Description |
 | --- | --- |
@@ -3963,6 +3969,8 @@ Runtime statistics. No `use` required — always active.
 | `db_pool_busy` | int | Checked-out (in-use) DB connections. When `busy` reaches `size`, further requests wait for a connection. |
 
 ```lk
+use runtime
+
 # /monitor endpoint — protect with auth in production
 route("GET", "/monitor", function() {
     print(json::encode(runtime::stats()))
@@ -4036,7 +4044,7 @@ print(mail::provider()) # → "mailgun"
 | `mail::send($to, $subject, $text [,$html [,$from]])` | Send a text or text+HTML email | `{ok, status, message}` |
 | `mail::send_html($to, $subject, $html [,$from])` | HTML-only email — empty text body | `{ok, status, message}` |
 | `mail::provider()` | Active provider name (from env) | `string` |
-| `mail::deliver_maildir($base_dir, $mailbox, $from, $data)` | Deliver a raw RFC 5322 message in Maildir format — for the SMTP handler and job processors | `bool` |
+| `mail::deliver_maildir($base_dir, $mailbox, $from, $data)` | Deliver a raw RFC 5322 message in Maildir format — for the SMTP handler and job processors. Returns the name of the new file | `string` |
 
 ### Provider Configuration (.env)
 
@@ -5417,7 +5425,7 @@ route("GET", "/products", function() use ($conn) {
 # GET /products/{id} — a single product
 route("GET", "/products/{id}", function($id) use ($conn) {
     $rows = db::query($conn, "SELECT * FROM products WHERE id = ?", [int($id)])
-    if (count($rows) == 0) { json_error("Product not found", 404) return }
+    if (count($rows) == 0) { json_error("Product not found", 404); return }
     json_ok($rows[0])
 })
 
@@ -5427,7 +5435,7 @@ route("POST", "/products", function() use ($conn) {
     $name   = $body["name"]    ?? ""
     $price = float($body["price"] ?? 0)
 
-    if ($name == "" || $price 0) { json_error("name and price are required") return }
+    if ($name == "" || $price <= 0) { json_error("name and price are required"); return }
 
     db::exec($conn, "INSERT INTO products (name, price) VALUES (?, ?)", [$name, $price])
     json_ok(["id" => db::last_id($conn), "name" => $name, "price" => $price])
@@ -5438,7 +5446,7 @@ route("PUT", "/products/{id}", function($id) use ($conn) {
     $body  = request::json()
     $name    = $body["name"]    ?? null
     $price = $body["price"] ?? null
-    if ($name == null && $price == null) { json_error("No field to update") return }
+    if ($name == null && $price == null) { json_error("No field to update"); return }
     db::exec($conn, "UPDATE products SET name=COALESCE(?,name), price=COALESCE(?,price) WHERE id=?",
         [$name, $price, int($id)])
     json_ok(["updated" => db::affected($conn) > 0])
@@ -5566,7 +5574,7 @@ look-fcgi --mode http --port 8080 --workers 8
 route("SSE", "/events", function($sse) {
     $tick = timer::every(2000, function() use ($sse) {
         $ok = sse::send($sse, json::encode(["time" => date::now()]), "tick")
-        if (!$ok) { timer::cancel($tick) return }  # connection closed
+        if (!$ok) { timer::cancel($tick); return }  # connection closed
     })
     sse::on($sse, "close", function() use ($tick) {
         timer::cancel($tick)
@@ -5666,7 +5674,7 @@ function register_public_routes($conn, $tpl) {
     route("GET", "/post/{slug}", function($slug) use ($conn, $tpl) {
         $rows = db::query($conn,
             "SELECT * FROM posts WHERE slug = ? AND published = 1", [$slug])
-        if (count($rows) == 0) { response::status(404) return }
+        if (count($rows) == 0) { response::status(404); return }
         print(template::render($tpl . "/public/post", [
             "title" => $rows[0]["title"],
             "post"  => $rows[0]
@@ -5910,9 +5918,9 @@ JSON comes into LOOK as an assoc array: `$data = json::decode($body);`
 
 ```lk
 struct User {
-    name
-    age
-    email
+    name  string
+    age   int
+    email string
 }
 
 $u = User{name: "Ali", age: 30, email: "ali@example.com"}
@@ -5949,7 +5957,7 @@ route("GET", "/stats-fast", function() use ($conn) {
     parallel(function() use ($r, $conn) {
         send($r, db::query($conn, "SELECT count(*) as n FROM categories", [])[0]["n"])
     })
-    $u = receive($r) $k = receive($r)
+    $u = receive($r); $k = receive($r)
     print(json::encode(["products" => $u, "categories" => $k]))
 })
 ```

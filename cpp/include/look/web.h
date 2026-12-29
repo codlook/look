@@ -102,7 +102,7 @@ struct WebContext {
     bool headers_sent = false;
 
     // Routing
-    bool route_matched = false;
+    std::string matched_route;   // pattern of the matched route, "/product/{id}"; empty until one matches
     bool not_found_handler_registered = false;
     std::map<std::string, std::string> route_params;
 

@@ -964,18 +964,35 @@ void FunctionCompiler::compile_switch(const SwitchStatement& s) {
 
 void FunctionCompiler::compile_const_block(const ConstBlock& s) {
     iota_val_ = 0;
-    // iota_expr_: the first expression containing iota — later lines repeat the same expression
-    const Expression* last_iota_expr = nullptr;
+    // The last expression that used iota: an entry without a value repeats it with the next iota
+    // (null: a bare iota). A value without iota neither advances iota nor is repeated.
+    const Expression* repeated = nullptr;
+    auto store = [&](uint16_t r, const std::string& name) {
+        uint32_t name_idx = add_const(Value(name));
+        emit(OpCode::STORE_GLOBAL, r, hi16(name_idx), lo16(name_idx));
+        free_temp(r);
+    };
+    // Compiles an expression in which iota has the current value; true if it used iota.
+    auto compile_with_iota = [&](const Expression& e, const std::string& name) {
+        in_const_ = true; iota_used_ = false;
+        uint16_t r = compile_expr(e);
+        in_const_ = false;
+        store(r, name);
+        return iota_used_;
+    };
 
     for (auto& item : s.items) {
         Value v;
         if (!item.value) {
-            // Re-evaluate the previous iota expression (the iota value has advanced)
-            // Compiler simplification: iota_ is linear → support numeric only
+            if (repeated) {
+                compile_with_iota(*repeated, item.name);
+                ++iota_val_;
+                continue;
+            }
             v = Value(iota_val_++);
-        } else if (auto* iota = node_as<IotaExpression>(item.value.get())) {
+        } else if (node_as<IotaExpression>(item.value.get())) {
             v = Value(iota_val_++);
-            last_iota_expr = nullptr;
+            repeated = nullptr;
         } else {
             // Constant expression — attempt compile-time evaluation
             // Take the value directly for simple literals
@@ -989,19 +1006,17 @@ void FunctionCompiler::compile_const_block(const ConstBlock& s) {
                 v = Value(b->value);
             } else {
                 // Complex expression: evaluate at runtime, store to the global
-                uint16_t r = compile_expr(*item.value);
-                uint32_t name_idx = add_const(Value(item.name));
-                emit(OpCode::STORE_GLOBAL, r, hi16(name_idx), lo16(name_idx));
-                free_temp(r);
+                if (compile_with_iota(*item.value, item.name)) {
+                    repeated = item.value.get();
+                    ++iota_val_;
+                }
                 continue;
             }
         }
         // Load the constant value into the global
         uint16_t r = alloc_temp();
         emit_load_const(r, v, 0);
-        uint32_t name_idx = add_const(Value(item.name));
-        emit(OpCode::STORE_GLOBAL, r, hi16(name_idx), lo16(name_idx));
-        free_temp(r);
+        store(r, item.name);
     }
 }
 
@@ -1731,6 +1746,16 @@ uint16_t FunctionCompiler::compile_expr(const Expression& expr, uint16_t dest) {
         return r;
     }
 
+    if (node_as<IotaExpression>(&expr)) {
+        if (!in_const_)
+            throw LookCompileError("iota can only be used inside a const block",
+                                   expr.loc.line > 0 ? expr.loc.line : cur_line_);
+        iota_used_ = true;
+        uint16_t r = ensure_dest();
+        emit_load_const(r, Value(iota_val_), expr.loc.line);
+        return r;
+    }
+
     throw LookCompileError("Unknown expression type: " + std::string(typeid(expr).name()),
                            expr.loc.line);
 }
@@ -1963,23 +1988,9 @@ uint16_t FunctionCompiler::compile_call(const CallExpression& e, uint16_t dest) 
             free_temp(ch);
             return r;
         }
-        // Global builtin aliases → the VM builtin equivalent.
-        // These names were resolved inline in the old interpreter but were not in the VM builtin list
-        // → when a route called them they compiled to CALL (bytecode-fn), threw
-        // "Not callable" at runtime, and the route fell PERMANENTLY to the interpreter
-        // (all VM optimizations, including O(n²) string handling, were wasted on that route).
-        static const std::unordered_map<std::string, std::string> BUILTIN_ALIAS = {
-            {"len", "count"}, {"intval", "int"}, {"floatval", "float"},
-            {"strval", "string"}, {"boolval", "bool"},
-            {"json", "json::encode"},
-            // Web: bare header()/redirect() were globals of the old interpreter and fell back in the VM.
-            // The response::header/redirect module functions ALREADY exist and are bound to the
-            // per-request web_ctx_ (like response::text) + they do CRLF
-            // sanitizing (a bonus).
-            {"header", "response::header"}, {"redirect", "response::redirect"},
-        };
+        // Global builtin aliases → the VM builtin equivalent (list: builtins.cpp).
         std::string bname = var->name;
-        if (auto ai = BUILTIN_ALIAS.find(bname); ai != BUILTIN_ALIAS.end())
+        if (auto ai = builtin_aliases().find(bname); ai != builtin_aliases().end())
             bname = ai->second;
         // A known built-in?
         int bidx = builtin_index(bname);

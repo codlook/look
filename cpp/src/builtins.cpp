@@ -225,6 +225,9 @@ const std::vector<std::string>& builtin_names() {
         // ws::send_binary / ws::broadcast_binary — binary frame (opcode 0x2); ws::send requires valid UTF-8.
         // Appended at the end.
         "ws::send_binary", "ws::broadcast_binary",
+        // is_function — the global form of type::is_function, next to is_int ... is_array (type_predicates.h).
+        // Appended at the end.
+        "is_function",
     };
     return NAMES;
 }
@@ -256,7 +259,7 @@ const std::vector<EffectRow>& effect_rows() {
     static const std::vector<EffectRow> ROWS = {
         { BuiltinEffect::Pure, {
             "count", "str", "int", "float", "bool", "string",
-            "is_null", "is_int", "is_float", "is_string", "is_bool", "is_array",
+            "is_null", "is_int", "is_float", "is_string", "is_bool", "is_array", "is_function",
             "json_encode", "strlen", "abs", "max", "min", "sqrt", "strtoupper", "strtolower", "join",
             "array::keys", "array::values", "array::reverse", "array::slice", "array::contains",
             "array::unique", "array::flatten", "array::chunk", "array::zip", "array::push", "array::pop",
@@ -374,6 +377,33 @@ std::vector<std::string> builtin_effect_strays() {
         for (const char* n : row.names)
             if (builtin_index(n) < 0) out.push_back(n);
     return out;
+}
+
+const std::unordered_map<std::string, std::string>& builtin_aliases() {
+    static const std::unordered_map<std::string, std::string> ALIASES = {
+        {"len", "count"}, {"intval", "int"}, {"floatval", "float"},
+        {"strval", "string"}, {"boolval", "bool"},
+        {"json", "json::encode"},
+        // Web: these reach the per-request response through the module functions, which also
+        // clean CR/LF out of the value.
+        {"header", "response::header"}, {"redirect", "response::redirect"},
+    };
+    return ALIASES;
+}
+
+const std::set<std::string>& callable_bare_names() {
+    static const std::set<std::string> NAMES = [] {
+        std::set<std::string> n;
+        for (const auto& name : builtin_names())
+            if (name.find("::") == std::string::npos) n.insert(name);
+        // Kept in the table for their index only: no engine has a function for them.
+        n.erase("json_encode");
+        n.erase("json_decode");
+        for (const auto& alias : builtin_aliases()) n.insert(alias.first);
+        n.insert("parallel");   // an opcode, not a table entry
+        return n;
+    }();
+    return NAMES;
 }
 
 bool is_reserved_builtin(const std::string& name) {

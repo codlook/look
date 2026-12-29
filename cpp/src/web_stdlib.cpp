@@ -1375,7 +1375,7 @@ static Module make_route_module(WebRef ctx) {
         return it != ctx->route_params.end() ? Value(it->second) : Value();
     };
     m.functions["matched"] = [ctx](auto) -> Value {
-        return Value(ctx->route_matched);
+        return ctx->matched_route.empty() ? Value() : Value(ctx->matched_route);
     };
 
     return m;

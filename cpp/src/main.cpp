@@ -167,18 +167,8 @@ bool find_undefined_call(const Program& prog, std::string& name, int& line, int&
         if (node_as<UseStatement>(s.get()) || node_as<UseFileStatement>(s.get()))
             return false;   // there is an import -> cross-file names cannot be known, do not check
 
-    // Valid bare call names: the language's bare built-ins +
-    // bare entries of builtin_names() + generous extras (to avoid false positives).
-    std::set<std::string> valid = {
-        "abs","args","before_route","bool","boolval","chan_size","channel","close","config","count",
-        "die","env","exit","float","floatval","header","int","intval","join","json","len","max",
-        "min","parallel","pop","push","receive","redirect","response","route","send","sqrt","stop",
-        "str","string","strlen","strtolower","strtoupper","strval",
-        "print","write","is_array","is_bool","is_float","is_int","is_null","is_string",
-        "json_encode","json_decode",
-        "keys","values","type","range","isset","unset","sort","reverse","map","filter","reduce",
-        "slice","contains","jwt_sign","jwt_verify","jwt_decode"
-    };
+    // The names that need no definition, plus those this file defines.
+    std::set<std::string> valid = callable_bare_names();
     for (auto& s : prog.statements) collect_decls(s.get(), valid);
 
     bool found = false;

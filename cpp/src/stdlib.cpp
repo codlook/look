@@ -1,4 +1,5 @@
 #include "look/mem_budget.h"   // mem_reserve — budget before a large allocation
+#include "look/type_predicates.h"   // type::is_*
 #include "look/num_ops.h"   // single definition of abs/floor/ceil/round
 #include "look/stdlib.h"
 #include "look/value_path.h"   // value_list_only — a list-specific operation on a dictionary is an error (single definition)
@@ -927,19 +928,11 @@ static Module make_type() {
         }
         return Value(std::string("unknown"));
     };
-    m.functions["is_null"]     = [](auto a) { check_args("type::is_null",     a.size(),1); return Value(a[0].type()==Value::NONE); };
-    m.functions["is_string"]   = [](auto a) { check_args("type::is_string",   a.size(),1); return Value(a[0].type()==Value::STRING); };
-    m.functions["is_int"]      = [](auto a) { check_args("type::is_int",      a.size(),1); return Value(a[0].type()==Value::INT); };
-    m.functions["is_float"]    = [](auto a) { check_args("type::is_float",    a.size(),1); return Value(a[0].type()==Value::FLOAT); };
-    m.functions["is_bool"]     = [](auto a) { check_args("type::is_bool",     a.size(),1); return Value(a[0].type()==Value::BOOL); };
-    m.functions["is_array"]    = [](auto a) { check_args("type::is_array",    a.size(),1); return Value(a[0].type()==Value::ARRAY); };
+    for (const auto& p : look::type_predicates())
+        m.functions[p.name] = [p](auto a) { return look::type_predicate(std::string("type::") + p.name, p.type, a); };
     // Is it a dictionary (not a list)? `[]` and json::decode("[]") are lists, json::decode("{}") is a dictionary; a struct and
     // null are not dictionaries. type::of says "array" for both (unchanged: so as not to break existing code).
     m.functions["is_map"]      = [](auto a) { check_args("type::is_map",      a.size(),1); return Value(look::value_is_map(a[0])); };
-    // A function value is BYTECODE_FN (VM closure). The TYPE_OF opcode also says "function" for it;
-    // is_function must be aligned with it.
-    m.functions["is_function"] = [](auto a) { check_args("type::is_function", a.size(),1);
-        return Value(a[0].type()==Value::BYTECODE_FN); };
     m.functions["to_int"]    = [](auto a) { check_args("type::to_int",    a.size(),1); return look_explicit_int(a[0]); };
     m.functions["to_float"]  = [](auto a) { check_args("type::to_float",  a.size(),1); return look_explicit_float(a[0]); };
     m.functions["to_string"] = [](auto a) { check_args("type::to_string", a.size(),1); return Value(a[0].to_string()); };

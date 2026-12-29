@@ -350,7 +350,8 @@ private:
 
     // iota state — inside a const block
     int                              iota_val_  = 0;
-    const Expression*                iota_expr_ = nullptr; // the repeated expression
+    bool                             in_const_  = false;   // compiling a const value: iota has a value
+    bool                             iota_used_ = false;   // that value used iota
 
     FunctionCompiler*                parent_ = nullptr; // for capture
 };

@@ -1,6 +1,7 @@
 #include "look/stdlib.h"
 #include "look/stack_guard.h"
 #include "look/assoc_index.h"
+#include "look/builtins.h"   // callable_bare_names
 #include "look/value_path.h"   // value_push_not_map
 #include "look/ast_spine.h"
 #include "look/crypto_sha256.h"   // sha256/hmac_sha256/pbkdf2_sha256 (pure, RFC-KAT testable)
@@ -1248,16 +1249,8 @@ static bool chk_find_undefined(const Program& prog, std::string& name, int& line
     for (auto& s : prog.statements)
         if (node_as<UseStatement>(s.get()) || node_as<UseFileStatement>(s.get()))
             return false;   // import present → cross-file names cannot be known
-    std::set<std::string> valid = {
-        "abs","before_route","bool","boolval","chan_size","channel","close","config","count",
-        "die","env","exit","float","floatval","header","int","intval","join","json","len","max",
-        "min","parallel","pop","push","receive","redirect","response","route","send","sqrt","stop",
-        "str","string","strlen","strtolower","strtoupper","strval",
-        "print","write","is_array","is_bool","is_float","is_int","is_null","is_string",
-        "json_encode","json_decode",
-        "keys","values","type","range","isset","unset","sort","reverse","map","filter","reduce",
-        "slice","contains","jwt_sign","jwt_verify","jwt_decode"
-    };
+    // The names that need no definition, plus those this file defines.
+    std::set<std::string> valid = callable_bare_names();
     for (auto& s : prog.statements) chk_collect_decls(s.get(), valid);
     bool found = false;
     std::function<void(const Expression*)> visit = [&](const Expression* e) {

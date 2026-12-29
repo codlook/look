@@ -494,11 +494,13 @@ look-fcgi --mode http --port 8080</code></pre>
 <span class="var">$out</span> = <span class="ns">array::</span><span class="fn">map</span>([<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>], <span class="var">$double</span>)   <span class="cm"># [2, 4, 6]</span></code></pre>
 
   <h3>Checking a value's type</h3>
-  <p>Use <code>type::of()</code> to read a value's type name, or a predicate to test one. Predicates come in a global form (<code>is_int</code>) and a namespaced form (<code>type::is_int</code>) — they are identical.</p>
-  <pre><code><span class="ns">type::</span><span class="fn">of</span>(<span class="num">42</span>)          <span class="cm"># "int"</span>
-<span class="ns">type::</span><span class="fn">of</span>(<span class="str">"hi"</span>)        <span class="cm"># "string"</span>
-<span class="ns">type::</span><span class="fn">of</span>([<span class="num">1</span>, <span class="num">2</span>])     <span class="cm"># "array"</span>
-<span class="ns">type::</span><span class="fn">of</span>(<span class="kw">fn</span>() => <span class="num">0</span>)  <span class="cm"># "function"</span>
+  <p>Use <code>type::of()</code> to read a value's type name, or a predicate to test one. Predicates come in a global form (<code>is_int</code>) and a namespaced form (<code>type::is_int</code>) — they are identical. The global form needs no <code>use</code>; <code>type::</code> needs <code>use type</code>.</p>
+  <pre><code><span class="kw">use</span> <span class="ns">type</span>
+
+<span class="kw">print</span>(<span class="ns">type::</span><span class="fn">of</span>(<span class="num">42</span>))          <span class="cm"># "int"</span>
+<span class="kw">print</span>(<span class="ns">type::</span><span class="fn">of</span>(<span class="str">"hi"</span>))        <span class="cm"># "string"</span>
+<span class="kw">print</span>(<span class="ns">type::</span><span class="fn">of</span>([<span class="num">1</span>, <span class="num">2</span>]))     <span class="cm"># "array"</span>
+<span class="kw">print</span>(<span class="ns">type::</span><span class="fn">of</span>(<span class="kw">fn</span>() => <span class="num">0</span>))  <span class="cm"># "function"</span>
 
 <span class="kw">if</span> (<span class="fn">is_int</span>(<span class="var">$x</span>)) { }             <span class="cm"># global predicate</span>
 <span class="kw">if</span> (<span class="ns">type::</span><span class="fn">is_array</span>(<span class="var">$x</span>)) { }    <span class="cm"># same, namespaced</span></code></pre>
@@ -554,8 +556,8 @@ look-fcgi --mode http --port 8080</code></pre>
     LARGE                 <span class="cm"># 20 (iota=2 → 2*10)</span>
 }
 
-<span class="cm"># Entries without a value re-evaluate the previous expression with the new iota</span>
-<span class="cm"># (identical to Go's behavior)</span></code></pre>
+<span class="cm"># An entry without a value repeats the last expression that used iota, with the next iota.</span>
+<span class="cm"># iota counts the entries that use it: a plain value in between does not advance it.</span></code></pre>
 
   <h3>Constant Values (without iota)</h3>
   <pre><code><span class="kw">const</span> {
@@ -580,8 +582,8 @@ look-fcgi --mode http --port 8080</code></pre>
 }
 
 <span class="kw">struct</span> <span class="ns">User</span> {
-    name
-    role: <span class="str">"member"</span>
+    name <span class="ns">string</span>
+    role <span class="ns">string</span> = <span class="str">"member"</span>
 }
 
 <span class="var">$admin</span> = <span class="ns">User</span>{name: <span class="str">"Can"</span>, role: ROLE_ADMIN}
@@ -977,18 +979,19 @@ look-fcgi --mode http --port 8080</code></pre>
   <p>Inspired by Go, struct is designed purely for grouping data, without inheritance or methods. There is no OOP — on purpose.</p>
 
   <h3>Definition</h3>
+  <p>Every field has a type: <code>int</code>, <code>float</code>, <code>string</code>, <code>bool</code>, <code>array</code>, <code>map</code>, <code>fn</code>, <code>any</code> or another struct. A leading <code>?</code> also accepts <code>null</code>. A value of another type is an error, when the struct is created and on every later assignment; only an <code>int</code> written to a <code>float</code> field is converted.</p>
   <pre><code><span class="kw">struct</span> <span class="ns">User</span> {
-    name
-    age
-    email
+    name  <span class="ns">string</span>
+    age   <span class="ns">int</span>
+    email <span class="ns">string</span>
 }
 
 <span class="cm"># Fields with default values</span>
 <span class="kw">struct</span> <span class="ns">Product</span> {
-    name
-    price: <span class="num">0.0</span>
-    stock:  <span class="num">0</span>
-    active: <span class="lit">true</span>
+    name   <span class="ns">string</span>
+    price  <span class="ns">float</span> = <span class="num">0.0</span>
+    stock  <span class="ns">int</span> = <span class="num">0</span>
+    active <span class="ns">bool</span> = <span class="lit">true</span>
 }</code></pre>
 
   <h3>Literals and Field Access</h3>
@@ -1000,27 +1003,27 @@ look-fcgi --mode http --port 8080</code></pre>
 <span class="var">$u</span>.name = <span class="str">"Mehmet"</span>
 <span class="kw">print</span>(<span class="var">$u</span>.name)  <span class="cm"># Mehmet</span>
 
-<span class="cm"># Unspecified fields take the default value</span>
+<span class="cm"># Unspecified fields take the default value; without a default, the zero value of the type</span>
 <span class="var">$pr</span> = <span class="ns">Product</span>{name: <span class="str">"Burger"</span>}
 <span class="kw">print</span>(<span class="var">$pr</span>.price)  <span class="cm"># 0</span>
 <span class="kw">print</span>(<span class="var">$pr</span>.active)  <span class="cm"># true</span></code></pre>
 
   <h3>Nested Struct</h3>
   <pre><code><span class="kw">struct</span> <span class="ns">Address</span> {
-    city
-    district
+    city     <span class="ns">string</span>
+    district <span class="ns">string</span>
 }
 
 <span class="kw">struct</span> <span class="ns">User</span> {
-    name
-    address
+    name    <span class="ns">string</span>
+    address <span class="ns">Address</span>
 }
 
 <span class="var">$k</span> = <span class="ns">User</span>{name: <span class="str">"Ali"</span>, address: <span class="ns">Address</span>{city: <span class="str">"Istanbul"</span>, district: <span class="str">"Kadıköy"</span>}}
 <span class="kw">print</span>(<span class="var">$k</span>.address.city)  <span class="cm"># Istanbul</span></code></pre>
 
   <h3>Nested &amp; Chained Assignment</h3>
-  <p>You can assign through a chained path — nested struct fields, array elements, and assoc values all update in place (structs and arrays are reference types):</p>
+  <p>You can assign through a chained path — nested struct fields, array elements, and assoc values all update in place. Only the variable you write through changes: arrays, maps and structs are values, so a copy keeps its own data:</p>
   <pre><code><span class="var">$k</span>.address.city = <span class="str">"Ankara"</span>          <span class="cm"># nested struct field</span>
 
 <span class="var">$users</span> = [<span class="ns">User</span>{name: <span class="str">"A"</span>}, <span class="ns">User</span>{name: <span class="str">"B"</span>}]
@@ -1051,7 +1054,7 @@ look-fcgi --mode http --port 8080</code></pre>
     <strong>Design Decisions</strong><br>
     Structs have no methods — on purpose. Behavior is defined with separate functions (<code>function greet($u) { ... }</code>).<br>
     No inheritance, interfaces or visibility — simplicity is preserved.<br>
-    No type coercion — fields take dynamic types.
+    Fields are typed: a value of another type is an error, not a conversion (except <code>int</code> to <code>float</code>). Use <code>any</code> for a field that takes every value.
   </div>
 
   <div class="callout">
@@ -1184,7 +1187,9 @@ Stack trace:
 
   <h3>runtime::stats()</h3>
   <p>Runtime statistics — to monitor memory usage and request count:</p>
-  <pre><code><span class="fn">route</span>(<span class="str">"GET"</span>, <span class="str">"/monitor"</span>, <span class="kw">function</span>() {
+  <pre><code><span class="kw">use</span> <span class="ns">runtime</span>
+
+<span class="fn">route</span>(<span class="str">"GET"</span>, <span class="str">"/monitor"</span>, <span class="kw">function</span>() {
     <span class="kw">print</span>(<span class="ns">json::</span><span class="fn">encode</span>(<span class="fn">runtime</span>::<span class="fn">stats</span>()))
 })</code></pre>
 
@@ -1499,7 +1504,7 @@ Stack trace:
   <table>
     <tr><th>Function</th><th>Description</th></tr>
     <tr><td>route::param("k")</td><td>URL parameter — same as <code>request::param()</code></td></tr>
-    <tr><td>route::matched()</td><td>Returns the matched route pattern as a string</td></tr>
+    <tr><td>route::matched()</td><td>Returns the pattern of the matched route as a string, <code>"/product/{id}"</code>; <code>null</code> before a route matches (in <code>before_route</code>) and in the <code>404</code> handler</td></tr>
   </table>
 
   <pre><code><span class="fn">route</span>(<span class="str">"GET"</span>, <span class="str">"/product/{id}"</span>, <span class="kw">function</span>(<span class="var">$id</span>) {
@@ -3501,16 +3506,16 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
 <span class="var">$date</span> = <span class="ns">date::</span><span class="fn">parse</span>(<span class="str">"09/06/26"</span>, <span class="str">"d/m/y"</span>)  <span class="cm"># "2026-06-09"</span>
 
 <span class="cm"># Add / Sub</span>
-<span class="ns">date::</span><span class="fn">add</span>(<span class="str">"2026-06-09"</span>, <span class="num">7</span>, <span class="str">"day"</span>)  <span class="cm"># "2026-06-16"</span>
-<span class="ns">date::</span><span class="fn">add</span>(<span class="str">"2026-06-09"</span>, <span class="num">1</span>, <span class="str">"month"</span>)  <span class="cm"># "2026-07-09"</span>
-<span class="ns">date::</span><span class="fn">sub</span>(<span class="str">"2026-06-09"</span>, <span class="num">1</span>, <span class="str">"year"</span>)  <span class="cm"># "2025-06-09"</span>
+<span class="kw">print</span>(<span class="ns">date::</span><span class="fn">add</span>(<span class="str">"2026-06-09"</span>, <span class="num">7</span>, <span class="str">"day"</span>))  <span class="cm"># "2026-06-16"</span>
+<span class="kw">print</span>(<span class="ns">date::</span><span class="fn">add</span>(<span class="str">"2026-06-09"</span>, <span class="num">1</span>, <span class="str">"month"</span>))  <span class="cm"># "2026-07-09"</span>
+<span class="kw">print</span>(<span class="ns">date::</span><span class="fn">sub</span>(<span class="str">"2026-06-09"</span>, <span class="num">1</span>, <span class="str">"year"</span>))  <span class="cm"># "2025-06-09"</span>
 
 <span class="cm"># Diff</span>
 <span class="var">$day_diff</span> = <span class="ns">date::</span><span class="fn">diff</span>(<span class="str">"2026-12-31"</span>, <span class="str">"2026-06-09"</span>, <span class="str">"day"</span>)  <span class="cm"># 205</span>
 
 <span class="cm"># Validation</span>
-<span class="ns">date::</span><span class="fn">is_valid</span>(<span class="str">"2026-02-29"</span>)  <span class="cm"># false — 2026 is not a leap year</span>
-<span class="ns">date::</span><span class="fn">is_valid</span>(<span class="str">"2024-02-29"</span>)  <span class="cm"># true</span></code></pre>
+<span class="kw">print</span>(<span class="ns">date::</span><span class="fn">is_valid</span>(<span class="str">"2026-02-29"</span>))  <span class="cm"># false — 2026 is not a leap year</span>
+<span class="kw">print</span>(<span class="ns">date::</span><span class="fn">is_valid</span>(<span class="str">"2024-02-29"</span>))  <span class="cm"># true</span></code></pre>
 
   <pre><code><span class="cm"># Real-world usage — compute days since signup</span>
 <span class="kw">use</span> <span class="ns">date</span>
@@ -3857,7 +3862,7 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
 <section id="runtime">
   <h2>runtime::</h2>
 
-  <p>Runtime statistics. No <code>use</code> required — always active.</p>
+  <p>Runtime statistics. Needs <code>use runtime</code>.</p>
 
   <table>
     <tr><th>Function</th><th>Description</th></tr>
@@ -3881,7 +3886,9 @@ route(<span class="str">"GET"</span>, <span class="str">"/api/stats"</span>, <sp
     <tr><td><code>db_pool_busy</code></td><td>int</td><td>Checked-out (in-use) DB connections. When <code>busy</code> reaches <code>size</code>, further requests wait for a connection.</td></tr>
   </table>
 
-  <pre><code><span class="cm"># /monitor endpoint — protect with auth in production</span>
+  <pre><code><span class="kw">use</span> <span class="ns">runtime</span>
+
+<span class="cm"># /monitor endpoint — protect with auth in production</span>
 <span class="fn">route</span>(<span class="str">"GET"</span>, <span class="str">"/monitor"</span>, <span class="kw">function</span>() {
     <span class="kw">print</span>(<span class="ns">json::</span><span class="fn">encode</span>(<span class="fn">runtime</span>::<span class="fn">stats</span>()))
 })
@@ -3954,7 +3961,7 @@ print(mail::provider())  # → "mailgun"</code></pre>
     <tr><td><code>mail::send($to, $subject, $text [,$html [,$from]])</code></td><td>Send a text or text+HTML email</td><td><code>{ok, status, message}</code></td></tr>
     <tr><td><code>mail::send_html($to, $subject, $html [,$from])</code></td><td>HTML-only email — empty text body</td><td><code>{ok, status, message}</code></td></tr>
     <tr><td><code>mail::provider()</code></td><td>Active provider name (from env)</td><td><code>string</code></td></tr>
-    <tr><td><code>mail::deliver_maildir($base_dir, $mailbox, $from, $data)</code></td><td>Deliver a raw RFC 5322 message in Maildir format — for the SMTP handler and job processors</td><td><code>bool</code></td></tr>
+    <tr><td><code>mail::deliver_maildir($base_dir, $mailbox, $from, $data)</code></td><td>Deliver a raw RFC 5322 message in Maildir format — for the SMTP handler and job processors. Returns the name of the new file</td><td><code>string</code></td></tr>
   </table>
 
   <h3>Provider Configuration (.env)</h3>
@@ -5868,9 +5875,9 @@ $s2 = "Value: {$db_value}"  # output: Value: {1+1}   ← double quotes didn't ev
       <strong>Yes — added in Phase 11.</strong> Go-style, no inheritance, no methods, data only:
     </p>
     <pre><code>struct User {
-    name
-    age
-    email
+    name  string
+    age   int
+    email string
 }
 
 $u = User{name: "Ali", age: 30, email: "ali@example.com"}
