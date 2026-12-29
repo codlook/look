@@ -57,6 +57,15 @@ chk "/export"           "$(code /export)"           403
 chk "/export/"          "$(code /export/)"          403
 chk "//export"          "$(code //export)"          403
 
+# The same rule for percent-encoding: request::path() is decoded to a fixed point, so a literal
+# route segment spelled with escapes reaches the same guard. A double-encoded spelling must NOT
+# decode (one layer only), which is what the 404 row below pins down.
+chk "/%61dmin/x"              "$(code /%61dmin/x)"              403
+chk "/%%36%31dmin/x"          "$(code /%%36%31dmin/x)"          403
+chk "/%%%33%36%%33%31dmin/x"  "$(code /%%%33%36%%33%31dmin/x)"  403
+chk "/%65xport"               "$(code /%65xport)"               403
+chk "/%2561dmin/x (stays encoded)" "$(code /%2561dmin/x)"       404
+
 body="$(curl -s "$B//echo?a=1&b=2")"
 [ "$body" = "/echo" ] && echo "  OK   //echo canonicalizes to /echo" || { echo "  FAIL //echo: got [$body]"; fail=1; }
 body2="$(curl -s "$B/echo?a=//b")"
@@ -70,10 +79,10 @@ cgi_status(){  # <env name> <value>
         GATEWAY_INTERFACE=CGI/1.1 REQUEST_METHOD=GET SCRIPT_NAME=/app.lk SCRIPT_FILENAME="$T/app.lk" "$1=$2" \
         "$CGI" "$T/app.lk" 2>/dev/null | tr -d '\r' | sed -n 's/^Status: \([0-9]*\).*/\1/p' | head -1 )
 }
-for u in /admin/x //admin/x ///admin//x /export/ //export /app.lk//admin/x; do
+for u in /admin/x //admin/x ///admin//x /export/ //export /app.lk//admin/x /%61dmin/x /%%36%31dmin/x; do
     chk "CGI REQUEST_URI=$u" "$(cgi_status REQUEST_URI "$u")" 403
 done
-for u in /app.lk/admin/x /app.lk//admin/x /app.lk/export/ /app.lk//export; do
+for u in /app.lk/admin/x /app.lk//admin/x /app.lk/export/ /app.lk//export /app.lk/%61dmin/x; do
     chk "CGI PATH_INFO=$u" "$(cgi_status PATH_INFO "$u")" 403
 done
 
@@ -90,7 +99,8 @@ def nv(k, v):
     k, v = k.encode(), v.encode()
     return bytes([len(k), len(v)]) + k + v
 bad = 0
-for uri in ("/admin/x", "//admin/x", "///admin//x", "/export/", "//export", "/app.lk//admin/x"):
+for uri in ("/admin/x", "//admin/x", "///admin//x", "/export/", "//export", "/app.lk//admin/x",
+            "/%61dmin/x", "/%%36%31dmin/x"):
     s = socket.create_connection(("127.0.0.1", port), timeout=10)
     params = dict(REQUEST_METHOD="GET", REQUEST_URI=uri, SCRIPT_NAME="/app.lk", SCRIPT_FILENAME=script,
                   DOCUMENT_ROOT=os.path.dirname(script), HTTP_HOST="x", REMOTE_ADDR="127.0.0.1")

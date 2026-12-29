@@ -1975,6 +1975,19 @@ jobs:
           if timeout 30 /tmp/fcgi_posctl; then echo "::error::POSCTL has no teeth"; exit 1; \
           else echo "POSCTL caught by ASan (expected)"; fi
 
+      # request::path() -- the single definition every path consumer reads (router, literal route
+      # segments, CSRF exemption, log, WS/SSE). Decode scope vector by vector, plus the property
+      # that makes the output a canonical form (decoding runs to a fixed point). The sweep also
+      # runs against the single-pass decoder, which must FAIL it: a property test nothing can
+      # fail is not evidence. Under ASan/UBSan, and it finishes in milliseconds.
+      - name: "request::path() decode scope and fixed point (unit + swept property)"
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          g++ -std=c++20 -Iinclude -Wall -Wextra -Werror -fsanitize=address,undefined \
+            -fno-sanitize-recover=all tests/url_path_canon_unit.cpp -o /tmp/url_path_canon_unit
+          timeout 60 /tmp/url_path_canon_unit
+
       # WebSocket frame-decode (seam table, ASan/UBSan) — untrusted-NETWORK surface.
       # Parser adversarial round: decode_frame had no unit guard. Security (mask
       # required, 16MB cap, control frame ≤125+FIN) + the RFC 6455 §5.2 conformance fix
