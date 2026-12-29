@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adversarial round 1, finding web-F2 — before_route() guards written the documented way
+# before_route() guards written the documented way
 # (string::starts_with(request::path(), "/admin"), or an exact request::path() == "/export")
 # could be bypassed with "//admin/..." or a trailing "/", because VM::route_match() already
 # drops empty segments (so the ROUTE matches "//admin/users", "/admin/users/", etc. the same as
