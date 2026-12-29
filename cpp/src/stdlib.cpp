@@ -473,10 +473,26 @@ static Module make_string() {
         std::string sep = args[1].to_string();
         int limit       = args.size() >= 3 ? args[2].to_int() : -1;
         auto arr = std::make_shared<ValueArray>();
+        // Count the parts first, ask the budget for the whole result, then grow the vector once.
+        // A part costs more than the characters it holds: the array slot plus the string's own
+        // block. The budget is enforced at the VM's safe points and the fill loop below reaches
+        // none of them, so a result sized by the input has to be asked for up front -- it used to
+        // grow unasked. Counting also lets the vector be sized in one allocation instead of
+        // doubling its way there.
+        constexpr int64_t kPerElement = (int64_t)sizeof(Value) + (int64_t)sizeof(std::string) + 16;
         if (sep.empty()) {
+            look::mem_reserve((int64_t)s.size() * (kPerElement + 1), "string::split()");
+            arr->reserve(s.size());
             for (char c : s) arr->push_back(Value(std::string(1, c)));
             return Value(arr);
         }
+        size_t parts = 1;   // the remainder after the last separator is always one part
+        for (size_t p = 0; (p = s.find(sep, p)) != std::string::npos; p += sep.size()) {
+            if (limit > 0 && parts >= (size_t)limit) break;   // same cut as the fill loop below
+            ++parts;
+        }
+        look::mem_reserve((int64_t)parts * kPerElement + (int64_t)s.size(), "string::split()");
+        arr->reserve(parts);
         size_t pos = 0, found;
         int count = 0;
         while ((found = s.find(sep, pos)) != std::string::npos) {

@@ -11,6 +11,8 @@
 #   7) command line: no default limit, no request budget; if LOOK_MEMORY_LIMIT is given, a process limit
 #   8) the counter does not drift: allocation and release are counted with the same size (even if the request's accounting is written in batches) —
 #      20 × 100 MiB in one request, 150 requests × 100 MiB in a row: if drift accumulated a request would get 500 / 503
+#   9) a built-in that builds an array sized by its input (string::split) asks the budget BEFORE filling it:
+#      its native loop reaches no VM safe point, so a result sized by the input has to be asked for up front
 # Usage: memory_budget_test.sh <lk-fcgi> [base-port] [lk]   (needs curl; LOOK_FIBER_DISPATCH passes through from the environment:
 #        the Linux --mode http default is fiber, LOOK_FIBER_DISPATCH=0 for the pool)
 set -u
@@ -48,6 +50,8 @@ function fill($n, $name) {
 route("GET", "/ok", fn() => response::text("ok"))
 route("GET", "/grow", function() { $a = []; while (true) { $a = array::push($a, string::repeat("x", 1048576) . count($a)) } })
 route("GET", "/hold", function() { return response::text("held " . fill(int(request::get("mb")), request::get("name"))) })
+# A built-in whose result grows with its input: one native call, no safe point inside it.
+route("GET", "/splitbig", function() { return response::text("parts " . count(string::split(string::repeat(",", int(request::get("n"))), ","))) })
 // C: m1 MiB, write "c.ready", wait for "c.go", then m2 MiB more (that is what crosses the process limit)
 route("GET", "/climb", function() {
     $a = []
@@ -126,6 +130,15 @@ if start 256MiB $P; then
     r6=$(curl -s -m 30 "http://127.0.0.1:$P/concat"); r7=$(curl -s -m 30 "http://127.0.0.1:$P/interp")
     check "100 x (1 MiB . \"y\") fits in 128 MiB ($r6)" "$( [ "$r6" = "concat 100" ] && echo ok)" "got '$r6'"
     check "100 x \"{1 MiB}y\" fits in 128 MiB ($r7)" "$( [ "$r7" = "interp 100" ] && echo ok)" "got '$r7'"
+
+    echo "== 9) a built-in sized by its input asks the budget before filling"
+    c9=$(code "http://127.0.0.1:$P/splitbig?n=3000000" 60)
+    check "3M parts (240 MB of Values) is a clean 500 ($c9)" "$( [ "$c9" = 500 ] && echo ok)" "got $c9 (000 = no answer, the process died)"
+    check "the error names the built-in and the size" "$(grep -q 'string::split() would need' "$T/srv.log" && echo ok)" "$(grep -E 'split' "$T/srv.log" | tail -1)"
+    r9=$(curl -s -m 30 "http://127.0.0.1:$P/splitbig?n=10000")
+    check "a split that fits still works ($r9)" "$( [ "$r9" = "parts 10001" ] && echo ok)" "got '$r9'"
+    kill -0 $pid 2>/dev/null; check "the server is alive after the big split" "$( [ $? = 0 ] && echo ok)" "it died"
+
     stop
 fi
 
