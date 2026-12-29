@@ -297,7 +297,8 @@ struct StackCache {
     size_t warm_ = 0;              // entries that may hold up to KEEP touched
     size_t low_ = 0;               // fewest entries during the current period: [0, low_) were never taken
     std::atomic<bool> pressure_{false};
-    std::once_flag started_;
+    std::mutex start_m_;               // only for starting the trimmer; never held together with m
+    std::atomic<bool> started_{false};
     StackCache() { free_.reserve(MAX); }   // give() never allocates under the lock
     void publish_held() { mem_held_set((int64_t)(warm_ * KEEP)); }
     void* take(size_t n) {
@@ -337,11 +338,22 @@ struct StackCache {
             else trim_locked(low_);
         }
     }
-    void start() {
-        std::call_once(started_, [this] {
-            mem_set_release_hook(&StackCache::on_pressure);
+    // Starts the trimmer with the first returned stack. False if its thread cannot be created (memory,
+    // ulimit -v / -u): nothing is cached then, because nothing would give the memory back, and the next
+    // returned stack tries again. It must not throw: give() runs in ~Fiber, where an exception ends the
+    // process — a start that ran out of memory died in std::terminate instead of saying why.
+    bool start() noexcept {
+        if (started_.load(std::memory_order_acquire)) return true;
+        try {
+            std::lock_guard<std::mutex> lk(start_m_);
+            if (started_.load(std::memory_order_relaxed)) return true;
             std::thread([this] { run(); }).detach();
-        });
+            mem_set_release_hook(&StackCache::on_pressure);
+            started_.store(true, std::memory_order_release);
+            return true;
+        } catch (const std::exception&) {   // std::system_error or std::bad_alloc
+            return false;
+        }
     }
     // KEEP: from the top of the stack (high address; the stack grows downward) this much may stay touched
     // in the cache, the part below is returned with madvise: the megabytes of a fiber that did deep recursion
@@ -367,7 +379,7 @@ struct StackCache {
             std::lock_guard<std::mutex> lk(m);
             if (free_.size() >= MAX) return false;
         }
-        start();
+        if (!start()) return false;   // the caller unmaps the stack
         const size_t page = (size_t)::getpagesize();
         const size_t guard = (Fiber::GUARD_SIZE + page - 1) / page * page;
         char* top = static_cast<char*>(p) + n;

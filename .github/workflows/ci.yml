@@ -683,6 +683,14 @@ jobs:
           cd cpp
           bash tests/startup_resource_failure_test.sh ./build/lk-fcgi
 
+      # The same shortage while the server runs: a finished connection's stack goes to a cache whose
+      # trimmer thread starts on first use. When that thread could not be created the process died.
+      - name: A server that cannot create a thread keeps answering
+        timeout-minutes: 10
+        run: |
+          cd cpp
+          bash tests/fiber_stack_cache_no_thread_test.sh ./build/lk-fcgi
+
       # The port opens only when the server can serve: a probe connecting as fast as it can during
       # startup must get an answer on its first accepted connection, and a start that fails for
       # lack of memory must never accept one (http fiber, http per-connection, FastCGI).
