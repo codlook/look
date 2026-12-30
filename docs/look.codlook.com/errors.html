@@ -559,6 +559,13 @@ array::map($arr)            # missing callback
 <span class="eg-good"># ✓ fix</span>
 array::map($arr, fn($x) =&gt; $x * 2)</code></pre>
     </div>
+    <div class="err" id="e114" data-cat="Function arguments (built-ins)" data-text="http status must be between 100 and 599 response::status json error redirect text html a status outside the range an http status is three digits; check the value, and remember a status computed from request data can be anything.">
+      <div class="err-msg"><code>HTTP status must be between 100 and 599, got 0</code></div>
+      <div class="err-detail">
+        <p><span class="err-lbl">Cause</span> A status outside 100-599 was given to <code>response::status</code>, or as the second argument of <code>response::json</code>, <code>text</code>, <code>html</code>, <code>error</code> or <code>redirect</code>. An HTTP status is three digits, so the value could not be sent as a response line. It is most often a status computed from request data, or the <code>0</code> that <code>int()</code> returns for text that is not a number. The request fails; the process keeps running, and the error is catchable.</p>
+        <p><span class="err-lbl err-lbl-fix">Fix</span> Check the value before you use it, or decide the status in your own code instead of taking it from the request.</p>
+      </div>
+    </div>
     <div class="err" id="e22" data-cat="Function arguments (built-ins)" data-text="array::chunk() size must be positive the size argument must be 0.">
       <div class="err-msg"><code>array::chunk() size must be positive</code></div>
       <div class="err-detail">

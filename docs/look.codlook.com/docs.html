@@ -1577,14 +1577,16 @@ Stack trace:
 
   <table>
     <tr><th>Function</th><th>Description</th></tr>
-    <tr><td>response::status(200)</td><td>Set the HTTP status code</td></tr>
+    <tr><td>response::status(200)</td><td>Set the HTTP status code. It must be between 100 and 599; any other value is an error, so a status computed from request data cannot become a response line the wire cannot carry</td></tr>
     <tr><td>response::header("X","Y")</td><td>Add an HTTP header</td></tr>
     <tr><td>response::redirect("/path")</td><td>302 redirect</td></tr>
     <tr><td>response::redirect("/path", 301)</td><td>Permanent redirect</td></tr>
     <tr><td>response::json($data)</td><td>Content-Type: application/json + JSON-encode and print</td></tr>
     <tr><td>response::json($data, 201)</td><td>The second arg also sets the HTTP status code (201, 400, 404, etc.)</td></tr>
     <tr><td>response::text($str)</td><td>Content-Type: text/plain + write to the body</td></tr>
+    <tr><td>response::text($str, 403)</td><td>The second arg also sets the status, as in <code>response::json</code></td></tr>
     <tr><td>response::html($str)</td><td>Content-Type: text/html + write to the body</td></tr>
+    <tr><td>response::html($str, 404)</td><td>The second arg also sets the status</td></tr>
     <tr><td>response::error(404, "message")</td><td>Status code + <code>{"ok":false,"error":message}</code> JSON — a one-line error response</td></tr>
   </table>
 

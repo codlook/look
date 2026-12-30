@@ -616,12 +616,17 @@ static Module make_response_module(WebRef ctx) {
         ctx->response_body += s;
         return Value(s);
     };
+    // The second argument is the status, as in response::json($d, 201). It used to be accepted
+    // and dropped here while json, error and redirect all honoured theirs, so a handler written
+    // response::text("Forbidden", 403) answered 200 and said so to nobody.
     m.functions["text"] = [ctx](auto args) -> Value {
+        if (args.size() >= 2) ctx->set_status(args[1].to_int());   // before the header: a refused status leaves nothing behind
         ctx->headers_out["Content-Type"] = "text/plain; charset=utf-8";
         if (!args.empty()) ctx->response_body += args[0].to_string();
         return Value();
     };
     m.functions["html"] = [ctx](auto args) -> Value {
+        if (args.size() >= 2) ctx->set_status(args[1].to_int());   // before the header: a refused status leaves nothing behind
         ctx->headers_out["Content-Type"] = "text/html; charset=utf-8";
         if (!args.empty()) ctx->response_body += args[0].to_string();
         return Value();

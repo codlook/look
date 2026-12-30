@@ -1583,14 +1583,16 @@ route("POST", "/login", function() {
 
 | Function | Description |
 | --- | --- |
-| response::status(200) | Set the HTTP status code |
+| response::status(200) | Set the HTTP status code. It must be between 100 and 599; any other value is an error, so a status computed from request data cannot become a response line the wire cannot carry |
 | response::header("X","Y") | Add an HTTP header |
 | response::redirect("/path") | 302 redirect |
 | response::redirect("/path", 301) | Permanent redirect |
 | response::json($data) | Content-Type: application/json + JSON-encode and print |
 | response::json($data, 201) | The second arg also sets the HTTP status code (201, 400, 404, etc.) |
 | response::text($str) | Content-Type: text/plain + write to the body |
+| response::text($str, 403) | The second arg also sets the status, as in `response::json` |
 | response::html($str) | Content-Type: text/html + write to the body |
+| response::html($str, 404) | The second arg also sets the status |
 | response::error(404, "message") | Status code + `{"ok":false,"error":message}` JSON — a one-line error response |
 
 `response::error` collapses the frequently-repeated 3-line pattern into one line:
@@ -6123,6 +6125,7 @@ Representative examples (same pattern applies across `array::`, `string::`, `mat
 | Message | Fix |
 |---|---|
 | `array::map() requires array and callback` | `array::map($arr, function($x){ … })` — pass both. |
+| `HTTP status must be between 100 and 599, got 0` | A status outside 100-599 was given to `response::status`, or as the second argument of `response::json`, `text`, `html`, `error` or `redirect`. An HTTP status is three digits, so it could not be sent. Often a status computed from request data, or the `0` that `int()` returns for text that is not a number. Catchable; the process keeps running. |
 | `array::chunk() size must be positive` | The size argument must be `> 0`. |
 | `array::zip() all arguments must be arrays` | Every argument to `zip` must be an array. |
 | `math::max() expects 2+ arguments or 1 array` | Call `math::max(a, b, …)` or `math::max($arr)`. |

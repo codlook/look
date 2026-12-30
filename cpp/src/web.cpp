@@ -384,6 +384,16 @@ std::map<std::string, std::string> WebContext::parse_cookies(const std::string& 
 }
 
 void WebContext::set_status(int code) {
+    // Every status the program chooses passes through here: response::status, json, error,
+    // redirect, text and html all call it, and nothing else does -- the engine writes its own
+    // statuses (404 for no route, 500 for an uncaught error) straight to status_code. So this is
+    // the one place a status that came from the program, often computed from request data,
+    // can be checked. An HTTP status is three digits (RFC 9110 15.1): a value outside that range
+    // would be written to the wire as a line like "HTTP/1.1 0 Unknown", which is not a response
+    // at all, and the program would never learn that what it asked for could not be sent.
+    if (code < 100 || code > 599)
+        throw std::runtime_error("HTTP status must be between 100 and 599, got " +
+                                 std::to_string(code));
     status_code = code;
     switch (code) {
         case 200: status_text = "OK"; break;
