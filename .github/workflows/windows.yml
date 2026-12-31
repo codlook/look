@@ -5,13 +5,13 @@
 #
 # 2026-08-12: the first workflow_dispatch run was green on the FIRST try (MSVC build + gate 17/17·5/5·7/7,
 # no environment error) → the push trigger was added. Runs on every push to main (releases come from main);
-# so that feature branches are not tired out by the slow MSVC, only main + v2 + manual trigger. v2 added (2026-10-04):
-# the v2 branch's changes accumulate there; MSVC differences should not wait for merge day into main. NO continue-on-error.
+# so that feature branches are not tired out by the slow MSVC, only main + manual trigger. (A second branch was
+# listed here until 2026-12-31; it held the same commits as main and was removed. NO continue-on-error.)
 name: windows-tier2
 
 on:
   push:
-    branches: [main, v2]
+    branches: [main]
   workflow_dispatch: {}
 
 jobs:
