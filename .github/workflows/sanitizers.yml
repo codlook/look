@@ -36,6 +36,17 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ./build-asan/lk tests/callback_error_frame.lk
+      # A hot reload runs setup again, so every jobs::worker() registers once more and the handler
+      # vector grows while the timer thread is walking it. The walk held a reference, the push was
+      # lockless -> a reallocation freed the memory under the walk (heap-use-after-free). Hot reload
+      # is on by default and cannot be switched off, so this is a deploy-time path, not a dev-only one.
+      - name: jobs::worker survives a hot reload (no use-after-free)
+        timeout-minutes: 20
+        working-directory: cpp
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: bash tests/jobs_worker_reload_test.sh ./build-asan/lk-fcgi
       # Numeric limits under UBSan: abs(INT64_MIN) and an out-of-range double→int64 used to be UB.
       - name: Numeric edge cases under UBSan (no report)
         timeout-minutes: 20
@@ -132,6 +143,7 @@ jobs:
           for t in fiber_request_isolation_test ws_message_order_test ws_on_reregister_test ws_close_callback_test \
                    ws_callback_context_test realtime_isolation_test hot_reload_ws_callback_test \
                    session_destroy_race_test ws_handshake_check_test shared_map_concurrent_test \
+                   jobs_worker_reload_test \
                    graceful_shutdown_test callback_scope_stress_test; do
             echo "== $t"; bash tests/$t.sh /tmp/w/lk-fcgi || fail=1
           done

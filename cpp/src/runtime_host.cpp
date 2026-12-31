@@ -210,7 +210,7 @@ Value vm_bridge_invoke(const Value& fn, std::vector<Value>& args) {
 // in the caller's VM.
 Value RuntimeHost::jobs_run(int interval_ms) {
     bool once = (interval_ms == 0);
-    auto& workers = look::JobStore::instance().workers();
+    auto workers = look::JobStore::instance().workers();   // snapshot, see JobStore::workers()
     if (workers.empty())
         throw std::runtime_error("jobs::run() — register a handler first with jobs::worker()");
 

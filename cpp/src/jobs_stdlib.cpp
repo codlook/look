@@ -430,8 +430,18 @@ int64_t JobStore::recover(const std::string& queue, int min_age_seconds) {
 }
 
 // ── register_worker ───────────────────────────────────────────────────────
+// Both sides take the lock. The push comes from a request thread running setup (a hot reload
+// registers every handler again); the read comes from the timer thread inside jobs::run. The push
+// was lockless and the read was a reference into the vector, so a reallocation freed the memory
+// the walk was still reading -- ASan: heap-use-after-free in JobStore::next.
 void JobStore::register_worker(const std::string& queue, Value fn) {
+    std::lock_guard<std::mutex> lk(mtx_);
     workers_.push_back({queue, std::move(fn)});
+}
+
+std::vector<std::pair<std::string, Value>> JobStore::workers() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return workers_;   // a copy: the caller walks its own list, whatever a reload does meanwhile
 }
 
 // ── LOOK module ────────────────────────────────────────────────────────────

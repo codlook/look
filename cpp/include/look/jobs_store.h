@@ -46,8 +46,10 @@ public:
 
     // Register a LOOK function handler for a queue.
     void register_worker(const std::string& queue, Value fn);
-    // Get registered workers (for jobs::run()).
-    const std::vector<std::pair<std::string, Value>>& workers() const { return workers_; }
+    // A SNAPSHOT of the registered workers (for jobs::run()). Never a reference into workers_:
+    // a hot reload runs setup again and registers every handler once more, so the vector can
+    // reallocate under a caller that is still walking it.
+    std::vector<std::pair<std::string, Value>> workers() const;
 
     void init(const std::string& db_path);
     ~JobStore();
