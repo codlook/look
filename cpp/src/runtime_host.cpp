@@ -249,9 +249,10 @@ Value RuntimeHost::jobs_run(int interval_ms) {
                 try {
                     Value result;
                     bool ran = true;
-                    if (fn_v.type() == Value::BYTECODE_FN && look::vm_closure_runner()) {
+                    auto runner = look::vm_closure_runner();   // one handle for this whole call
+                    if (fn_v.type() == Value::BYTECODE_FN && runner && *runner) {
                         // LOOK: handler is a VM closure — runs in the VM like a new request (the error is logged there).
-                        result = look::vm_closure_runner()(fn_v, {job}, "job handler", ran);
+                        result = (*runner)(fn_v, {job}, "job handler", ran);
                     } else {
                         result = copy->invoke(fn_v, {job});
                     }

@@ -165,9 +165,9 @@ void wire_cli_callbacks(std::vector<look::BuiltinFn>& b, look::RuntimeHost& inte
     using look::Value;
     auto BI = [](const char* n) { return (size_t)look::builtin_index(n); };
     // jobs::run calls handlers through vm_closure_runner (BYTECODE_FN).
-    look::vm_closure_runner() = [cc](const Value& fn, std::vector<Value> args, const char* what, bool& ok) {
+    look::install_vm_closure_runner([cc](const Value& fn, std::vector<Value> args, const char* what, bool& ok) {
         return run_cli_closure(*cc, fn, std::move(args), nullptr, "__JOB__", what, ok);
-    };
+    });
     b[BI("jobs::run")] = [&interp](std::vector<Value>& a) -> Value {
         return interp.jobs_run(a.empty() ? 5000 : (int)a[0].to_float());
     };

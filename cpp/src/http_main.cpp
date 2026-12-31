@@ -1026,7 +1026,7 @@ static void run_setup_http(const fs::path& script) {
                 };
             }
             // so that jobs::run, if called at setup, can run the VM handlers (set up BEFORE setup).
-            look::vm_closure_runner() = run_closure_as_request;
+            look::install_vm_closure_runner(run_closure_as_request);
 
             look::VM::SharedState setup_sh;
             setup_sh.builtins = &setup_builtins;
