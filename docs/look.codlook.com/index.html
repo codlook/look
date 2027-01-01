@@ -269,7 +269,7 @@
         <div class="emoji">📦</div>
         <div>
           <h3>Single-file deploy</h3>
-          <p>Copy one file to a VPS, run it with systemd/Plesk. No separate runtime, no package manager. <b>28 MB RAM, flat across 1M requests.</b></p>
+          <p>Copy one file to a VPS, run it with systemd/Plesk. No separate runtime, no package manager. <b>8 MB RAM idle, 14 MB holding 200 open connections.</b></p>
         </div>
       </div>
       <div class="pcard">
@@ -487,12 +487,12 @@
     <div class="benchgrid">
       <div class="bcard"><div class="num">10,558</div><div class="unit">req/sec</div><div class="lbl">HTTP + VM router</div><div class="sub">c=200, 0 errors</div></div>
       <div class="bcard"><div class="num">1<span class="r">M</span></div><div class="unit">requests</div><div class="lbl">Endurance run</div><div class="sub">c=10,000, 0 errors</div></div>
-      <div class="bcard"><div class="num">41–51<span class="r">×</span></div><div class="unit">faster</div><div class="lbl">Bytecode VM speedup</div><div class="sub">vs the 1.0.x tree-walk engine: 3652 ms → 72 ms</div></div>
-      <div class="bcard"><div class="num">28</div><div class="unit">MB</div><div class="lbl">Memory — flat</div><div class="sub">didn't grow across 1.75M requests</div></div>
+      <div class="bcard"><div class="num">1</div><div class="unit">engine</div><div class="lbl">Bytecode VM — everywhere</div><div class="sub">CLI, REPL and web run it; no fallback path</div></div>
+      <div class="bcard"><div class="num">14</div><div class="unit">MB</div><div class="lbl">Memory — 200 open connections</div><div class="sub">8 MB idle · 35 MB at 1,000 open</div></div>
     </div>
     <div style="background:#fff;border:1px solid var(--line);border-left:4px solid var(--red);border-radius:14px;padding:26px 30px;margin-top:26px;">
       <h3 style="font-size:20px;font-weight:800;color:var(--navy);margin-bottom:10px;">So why is it this frugal with RAM?</h3>
-      <p style="color:var(--ink-soft);font-size:16px;line-height:1.65;">The classic model spawns a <b>separate process</b> per request/worker — each tens of MB. LOOK is <b>one process + N worker threads</b>: memory is shared, and each request only takes a lightweight <b>isolated VM frame</b>. The result: a <b>~8 MB</b> idle baseline (<b>~8.5 MB</b> holding 200 open keepalive connections), and under sustained high-throughput load it holds flat at <b>~28 MB</b> across 1.75M requests — <b>leak-free</b>, verified with valgrind/heaptrack. With <code>--workers 2</code> it runs stably without OOM even on a <b>1 CPU / 1 GB RAM</b> VPS.</p>
+      <p style="color:var(--ink-soft);font-size:16px;line-height:1.65;">The classic model spawns a <b>separate process</b> per request/worker — each tens of MB. LOOK is <b>one process + N worker threads</b>: memory is shared, and each request only takes a lightweight <b>isolated VM frame</b>. A figure on its own says nothing here, so each comes with the concurrency it was measured at, on the published 1.1.15 binary: <b>8 MB</b> idle, <b>14 MB</b> holding 200 open keep-alive connections, <b>35 MB</b> at 1,000. Memory scales with connections you hold <i>open</i>, not with requests served: 7.8M requests at 137k req/sec over two cores peaked at <b>10.4 MB</b> and came back to 8 MB once idle — <b>leak-free</b>, verified with valgrind/heaptrack. With <code>--workers 2</code> it runs stably without OOM even on a <b>1 CPU / 1 GB RAM</b> VPS.</p>
     </div>
     <p class="bench-note">
       All tests measured with <code>ab</code> on a live AlmaLinux 8 server (running apps: <a href="https://test.codlook.com" target="_blank" style="color:var(--red)">test.codlook.com</a>). Throughput is flat from c=1,000 to c=20,000 (~7.5–10k) — the bottleneck is CPU; kernel walls (backlog, syn_backlog) were cleared with tuning. The TLS chain (nginx→FCGI) does ~1,100–1,240 req/sec; the difference is double TLS termination, not LOOK.
