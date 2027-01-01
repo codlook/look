@@ -7,6 +7,7 @@
 // The same .lk code runs in both modes.
 
 #include "look/type_predicates.h"   // is_int ... is_function
+#include "look/app_generation.h"
 #include "look/num_ops.h"   // abs/floor/ceil/round single definition
 #include "look/read_stream.h"   // read_stream — read the file in one go
 #include "look/builtins.h"
@@ -670,6 +671,12 @@ static std::string read_file(const fs::path& p) {
 }
 
 static void run_setup_http(const fs::path& script) {
+    // The number this setup pass registers under, published BEFORE the program runs: a timer::every or
+    // jobs::worker call in setup has to carry the generation it belongs to, and the counter below is
+    // only bumped once setup has finished. Published again at the end (with the same value) so that a
+    // registration made by a request later also carries it.
+    const uint64_t pending_generation = g_http_app.generation.load(std::memory_order_acquire) + 1;
+    look::publish_app_generation(pending_generation);
     look::clear_db_pools();
     // The database connections taken by setup (top-level code) return to the pool when setup ends.
     // Previously they stayed with the setup thread: a top-level db::exec (like CREATE TABLE)
@@ -1131,7 +1138,19 @@ static void run_setup_http(const fs::path& script) {
 
     // Setup/hot-reload completed -> the thread_local dispatch copies in the workers
     // will see this increment and rebuild themselves (so they do not stay hooked to the old interp).
-    g_http_app.generation.fetch_add(1, std::memory_order_release);
+    const uint64_t new_generation = g_http_app.generation.fetch_add(1, std::memory_order_release) + 1;
+
+    // The process-wide modules do not know about reloads on their own: stop what the generations before
+    // this one left running. The number was already published at the top of this function, so the
+    // registrations setup just made carry new_generation and are kept.
+    look::publish_app_generation(new_generation);
+    if (look::TimerManager::exists()) {
+        // Do not create the timer thread just to ask: a program with no timers must not grow one.
+        int dropped = look::TimerManager::instance().cancel_repeating_before(new_generation);
+        if (dropped)
+            look::Logger::instance().log(look::LogLevel::LOG_INFO, "reload",
+                "stopped " + std::to_string(dropped) + " repeating timer(s) from the previous program");
+    }
 
     g_http_ready = true;
 }

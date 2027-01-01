@@ -44,7 +44,9 @@ public:
     // Call at startup. min_age_seconds=0 resets ALL processing jobs unconditionally.
     int64_t recover(const std::string& queue, int min_age_seconds);
 
-    // Register a LOOK function handler for a queue.
+    // Register a LOOK function handler for a queue. REPLACES the handler that queue already has:
+    // a hot reload runs setup again, and an appended handler left the old generation's code draining
+    // the queue forever (see the note at the definition).
     void register_worker(const std::string& queue, Value fn);
     // A SNAPSHOT of the registered workers (for jobs::run()). Never a reference into workers_:
     // a hot reload runs setup again and registers every handler once more, so the vector can

@@ -436,6 +436,15 @@ int64_t JobStore::recover(const std::string& queue, int min_age_seconds) {
 // the walk was still reading -- ASan: heap-use-after-free in JobStore::next.
 void JobStore::register_worker(const std::string& queue, Value fn) {
     std::lock_guard<std::mutex> lk(mtx_);
+    // REPLACE, never append. A hot reload runs setup again, so jobs::worker() is called once more for
+    // the same queue. Appending left the OLD generation's handler first in the list, and jobs_run walks
+    // from the start and drains the queue there -- so a deployed fix never ran (measured: after 11
+    // reloads the route answered generation 12 while the job was still handled by generation 1), and
+    // the list kept every old program alive. One handler per queue is also the only thing that ever
+    // worked: a second handler for the same queue was unreachable.
+    for (auto& w : workers_) {
+        if (w.first == queue) { w.second = std::move(fn); return; }
+    }
     workers_.push_back({queue, std::move(fn)});
 }
 

@@ -210,11 +210,15 @@ Value vm_bridge_invoke(const Value& fn, std::vector<Value>& args) {
 // in the caller's VM.
 Value RuntimeHost::jobs_run(int interval_ms) {
     bool once = (interval_ms == 0);
-    auto workers = look::JobStore::instance().workers();   // snapshot, see JobStore::workers()
-    if (workers.empty())
+    if (look::JobStore::instance().workers().empty())
         throw std::runtime_error("jobs::run() — register a handler first with jobs::worker()");
 
     auto run_one_pass = [&]() {
+        // The snapshot is taken PER PASS, not once: in a worker process (interval_ms > 0) setup runs
+        // once and this loop runs forever, so a list taken outside the loop would keep serving the
+        // handlers that existed at startup. A copy, never a reference -- a reload may replace the list
+        // while this pass is walking it (see JobStore::workers()).
+        auto workers = look::JobStore::instance().workers();
         for (auto& [queue, fn_v] : workers) {
             while (true) {
                 Value job = look::JobStore::instance().next(queue);

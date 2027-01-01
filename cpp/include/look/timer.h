@@ -6,6 +6,7 @@
 #include <thread>
 #include <map>
 #include <chrono>
+#include <cstdint>
 
 namespace look {
 
@@ -28,6 +29,15 @@ public:
     // Shutdown timer thread.
     void shutdown();
 
+    // A hot reload ran setup again: cancel the REPEATING timers that belong to an older generation.
+    // Setup re-registers its own timer::every calls, so without this every generation's timer kept
+    // firing -- measured: after 7 reloads 8 generations' timers fired together, 80 ticks in 2 seconds
+    // where one timer gives ~10, growing linearly with every deploy (repeated side effects: the same
+    // mail sent once per generation). One-shots are LEFT ALONE: they fire once and disappear, they do
+    // not accumulate, and dropping them would silently lose work a request had already scheduled.
+    // Returns how many were cancelled.
+    int cancel_repeating_before(uint64_t generation);
+
     // (command line): timers still installed when the script ends -- one-shots (not yet
     // fired) and repeating ones. The warning at exit counts these.
     struct Pending { int once = 0; int repeating = 0; };
@@ -46,6 +56,7 @@ private:
         int interval_ms = 0;   // 0 = one-shot, >0 = repeating
         std::function<void()> callback;
         bool cancelled = false;
+        uint64_t generation = 0;   // the program generation that registered it (app_generation.h)
     };
 
     TimerManager();
