@@ -15,6 +15,7 @@
 //     otherwise the session is ignored (a file left by someone else never becomes a session).
 // Windows: %TEMP% is already per-user; no permission checks, files live under %TEMP%\look-sessions.
 #include <string>
+#include <memory>
 #include <stdexcept>
 #include <mutex>
 #include <cstdlib>
@@ -168,12 +169,17 @@ inline std::string session_file_read(const std::string& sid, bool* foreign = nul
         return "";
     }
     std::string out;
-    char buf[65536];
+    // On the HEAP, not the stack: -fstack-clash-protection probes every page of a large frame,
+    // so a 64 KiB stack buffer in a per-request path stays resident on the fiber's stack for as
+    // long as that stack is held (see the note in http_server.cpp's handle_connection).
+    // new char[] without (): no value-initialization, so allocating it touches nothing.
+    constexpr size_t SESS_BUF = 65536;
+    const std::unique_ptr<char[]> buf(new char[SESS_BUF]);
     for (;;) {
-        ssize_t n = ::read(fd, buf, sizeof(buf));
+        ssize_t n = ::read(fd, buf.get(), SESS_BUF);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
-        out.append(buf, (size_t)n);
+        out.append(buf.get(), (size_t)n);
     }
     ::close(fd);
     return out;
@@ -217,12 +223,17 @@ inline bool session_file_read_if_exists(const std::string& sid, std::string& out
               (st.st_mode & 077) == 0 && st.st_nlink == 1 &&
               !(ttl_sec > 0 && (long long)std::time(nullptr) - (long long)st.st_mtime > ttl_sec);
     if (ok) {
-        char buf[65536];
+        // On the HEAP, not the stack: -fstack-clash-protection probes every page of a large frame,
+        // so a 64 KiB stack buffer in a per-request path stays resident on the fiber's stack for as
+        // long as that stack is held (see the note in http_server.cpp's handle_connection).
+        // new char[] without (): no value-initialization, so allocating it touches nothing.
+        constexpr size_t SESS_BUF = 65536;
+        const std::unique_ptr<char[]> buf(new char[SESS_BUF]);
         for (;;) {
-            ssize_t n = ::read(fd, buf, sizeof(buf));
+            ssize_t n = ::read(fd, buf.get(), SESS_BUF);
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) break;
-            out.append(buf, (size_t)n);
+            out.append(buf.get(), (size_t)n);
         }
     }
     ::close(fd);
