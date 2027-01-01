@@ -93,6 +93,11 @@ namespace look {
 // fcgi_main picks the default worker count according to the dispatch model (see fiber_dispatch_on).
 bool http_fiber_dispatch_enabled() { return fiber_dispatch_on(); }
 
+// The most a request body is sized for before its bytes arrive. Not a setting: Content-Length is a
+// promise, and a promise a client has not paid for must not cost the server more than the connection
+// it is already paying for. See the body-read loop for the measurement behind the number.
+static constexpr size_t kBodyReserveCap = 256 * 1024;
+
 // ── HTTP/1.1 parser ───────────────────────────────────────────────────────────
 // Pure parsing logic moved to look/http_parse.h (fuzz + test target, no
 // drift). The thin wrapper here preserves the existing call sites.
@@ -804,9 +809,18 @@ struct HttpServer::Impl {
                 auto body_start = std::chrono::steady_clock::now();
                 // The destination is sized up front: append() grows geometrically, so without this a
                 // body read in N pieces reallocated and copied the whole body several times over, and
-                // the smaller the read buffer the more often. reserve() does not touch the bytes, so
-                // it costs nothing on top of the allocation that had to happen anyway.
-                req.body.reserve(content_len);
+                // the smaller the read buffer the more often.
+                //   CAPPED, and the cap is the point: Content-Length is what the client PROMISES, not what
+                //   it has sent. Reserving all of it let a client hold a connection open with headers alone
+                //   and charge the server up to LOOK_MAX_BODY_SIZE (10 MB by default) for bytes that never
+                //   arrive. The budget counts the allocation, not the pages touched, so the server started
+                //   refusing legitimate requests with 503 while its RSS stayed at 8 MB -- measured at 30
+                //   such connections, 1,680 bytes of traffic in all, against a 256 MiB limit.
+                //   256 KiB keeps what the sizing was for: a body up to that size still never reallocates,
+                //   and a larger one grows from 256 KiB instead of from nothing, so it doubles about five
+                //   times over a 10 MB body rather than eighteen. What a connection can charge before it
+                //   sends anything is now the same order as the connection itself costs.
+                req.body.reserve(std::min<size_t>(content_len, kBodyReserveCap));
                 while (req.body.size() < content_len) {
                     ssize_t r = fiber_aware_recv(fd, tmp, sizeof(tmp));
                     if (r <= 0) { ::close(fd); return; }

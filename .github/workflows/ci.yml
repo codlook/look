@@ -1498,6 +1498,8 @@ jobs:
           bash tests/http_pipelining_test.sh build/lk-fcgi
           # RFC 9112 boundary table (Go net/http as the reference; fiber + pool); rejected requests get a status
           bash tests/http_rfc9112_test.sh build/lk-fcgi 7796
+          # a promised Content-Length must not charge the server for bytes the client never sends
+          PORT=7869 bash tests/body_reserve_amp_test.sh build/lk-fcgi
 
       # host[:port] parsing (Go net/url model) for DSN, Redis URL, http:: URL, --port, *_PORT
       - name: "host:port parsing — table + http:: URLs (userinfo, query without a path, IPv6)"
