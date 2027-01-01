@@ -65,6 +65,11 @@ struct WebContext {
     std::string path;
     std::string query_string;
     std::string body;
+    // Set when the request body cannot be accepted: fewer bytes than Content-Length promised, a
+    // Content-Length that is not a number, or one over the limit. cgi_main refuses the request with
+    // this status BEFORE dispatch. 0 means there is nothing wrong.
+    int         body_refuse_status = 0;
+    std::string body_refuse_reason;
     std::string remote_addr;
     std::string content_type;
     // True only when the client connection is actually HTTPS — set from an HTTPS FCGI param, or

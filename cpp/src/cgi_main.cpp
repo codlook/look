@@ -286,6 +286,17 @@ int main(int argc, char* argv[]) {
         // ── Web context ───────────────────────────────────────────────────────
         look::WebContext web;
         web.init_from_cgi();
+        // The body could not be accepted (short, non-numeric or over-limit Content-Length): refuse
+        // here, before the script is parsed or any route runs. Previously a short body was handed to
+        // the application padded with NUL bytes and nothing could tell.
+        if (web.body_refuse_status != 0) {
+            look::Logger::instance().log(look::LogLevel::LOG_WARN, "CGI",
+                web.method + " " + web.path + " refused: " + web.body_refuse_reason);
+            send_error(web.body_refuse_status,
+                       web.body_refuse_status == 413 ? "Payload Too Large" : "Bad Request",
+                       web.body_refuse_reason);
+            return 0;
+        }
 
         // ── Parse ─────────────────────────────────────────────────────────────
         look::Lexer  lexer(source);

@@ -173,6 +173,9 @@ static std::string mime_to_ext(const std::string& mime) {
 
 namespace look {
 
+// The most a CGI request body may be. Was an unnamed 10*1024*1024 inside init_from_cgi.
+static constexpr long long kCgiMaxBodyBytes = 10LL * 1024 * 1024;
+
 #ifdef _WIN32
 static char** look_environ() { return _environ; }
 #else
@@ -239,12 +242,42 @@ void WebContext::init_from_cgi() {
     get_params = parse_query(query_string);
 
     // Body (POST)
+    // Content-Length is what the client PROMISES, not what it has sent.
+    //   OLD: resize(len) and then ONE UNCHECKED read(). Two defects:
+    //     * A body shorter than the promise reached the application PADDED WITH NUL BYTES, with no
+    //       way to tell it from a body that really contained them (a claim of 1000 with 10 bytes sent
+    //       gave 990 NUL bytes; measured). Anything that hashes, signs, parses, stores or
+    //       length-checks the body took attacker-chosen padding for data -- silent corruption.
+    //     * resize() value-initializes, so the promise alone cost up to 10 MB of TOUCHED memory per
+    //       request -- real RSS, and in CGI one process per request.
+    //   NOW: the bytes are read as they arrive, the body holds exactly what was received, and fewer
+    //   bytes than promised makes the request INCOMPLETE -- cgi_main refuses it with 400 before
+    //   dispatch.
     const char* cl = std::getenv("CONTENT_LENGTH");
     if (cl && *cl) {
-        int len = std::atoi(cl);
-        if (len > 0 && len < 10 * 1024 * 1024) { // max 10MB
-            body.resize(len);
-            std::cin.read(&body[0], len);
+        char* end = nullptr;
+        const long long want = std::strtoll(cl, &end, 10);
+        if (end == cl || *end != '\0' || want < 0) {
+            body_refuse_status = 400;
+            body_refuse_reason = "Content-Length is not a number";
+        } else if (want > kCgiMaxBodyBytes) {
+            body_refuse_status = 413;
+            body_refuse_reason = "body larger than the limit";
+        } else if (want > 0) {
+            body.reserve((size_t)std::min<long long>(want, 256 * 1024));
+            char chunk[16384];
+            long long left = want;
+            while (left > 0) {
+                std::cin.read(chunk, (std::streamsize)std::min<long long>(left, (long long)sizeof(chunk)));
+                const std::streamsize got = std::cin.gcount();
+                if (got <= 0) break;           // the client stopped sending
+                body.append(chunk, (size_t)got);
+                left -= (long long)got;
+            }
+            if (left > 0) {
+                body_refuse_status = 400;
+                body_refuse_reason = "body shorter than Content-Length";
+            }
         }
     }
 
