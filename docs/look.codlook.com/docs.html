@@ -2902,7 +2902,7 @@ Environment=LOOK_TRUSTED_PROXY=127.0.0.1</code></pre>
     <tr><td><code>jobs::failed($queue [, $limit=100])</code></td><td>Dead-letter queue — shortcut for <code>jobs::list($q, "failed")</code></td></tr>
     <tr><td><code>jobs::retry($id)</code></td><td>failed → pending (manual retry)</td></tr>
     <tr><td><code>jobs::purge($queue, $status)</code></td><td>Delete jobs in the given status → number deleted</td></tr>
-    <tr><td><code>jobs::worker($queue, $fn)</code></td><td>Register a handler for the queue. <code>$fn($job)</code> → true (done) / false (fail)</td></tr>
+    <tr><td><code>jobs::worker($queue, $fn)</code></td><td>Register a handler for the queue. <code>$fn($job)</code> → true (done) / false (fail). <strong>One handler per queue:</strong> a second call for the same queue replaces the first, and a hot reload hands the queue to the handler in the program you deployed.</td></tr>
     <tr><td><code>jobs::run([$interval_ms=5000])</code></td><td>Worker loop. <code>interval_ms &gt; 0</code> → infinite loop (a separate process). <code>interval_ms = 0</code> → one pass, returns (embed with a timer)</td></tr>
   </table>
 
