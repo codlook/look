@@ -1,5 +1,5 @@
 Name:           look-lang
-Version:        1.0.57
+Version:        1.0.58
 Release:        1%{?dist}
 Summary:        LOOK — a language built for the web (embedded SMTP/IMAP, bytecode VM, DB clients)
 
