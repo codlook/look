@@ -273,7 +273,7 @@ fastest run, milliseconds):
 
 ## Results — 2026-11-05 (tests 8 and 12, six runtimes)
 
-`v2` at bb118f4: everything below plus the pool handoff (735278f — a returned connection goes to
+At bb118f4: everything below plus the pool handoff (735278f — a returned connection goes to
 the request that waited longest), the buffered-reply fix (7f84edd) and no self-wake on a fiber's
 own scheduler thread (bb118f4). Raw output: `cpp/bench/results/2026-11-05-race2.txt`. The machine
 was idle throughout: the LOOK HTTP layer alone answered 142,404 requests/s before the run and
@@ -314,7 +314,7 @@ What it says:
 
 ## Results — 2026-11-04, after the per-request work (tests 8 and 12, six runtimes)
 
-The same script, the same machine, later the same day, on `v2` at 60c5da9: per-request runtime
+The same script, the same machine, later the same day, at 60c5da9: per-request runtime
 tables built once per worker thread (731b141), MySQL statements prepared once per connection with
 buffered reads (993658f), PostgreSQL in one send with buffered reads (af006d3), SQLite statements
 prepared once per connection (60c5da9). Raw output: `cpp/bench/results/2026-11-04-race2-after.txt`.
@@ -372,7 +372,7 @@ What it says:
 and PHP 8 (FPM + nginx). Raw output: `cpp/bench/results/2026-11-04-race2.txt`. Servers `--cpus=2
 --memory=4g`, wrk `-t8 -d8s` from a separate container, warm-up, best of 3. Host: 16 CPUs, Windows 11
 + Docker Desktop 29.7 (WSL2) — a developer machine, so read the numbers relative to each other.
-LOOK is the `v2` branch after the idle-thread removal (a072aac). Requests per second · p99 · RSS.
+LOOK is a072aac, after the idle-thread removal. Requests per second · p99 · RSS.
 
 **Trivial JSON** (`{"ok":true,"msg":"hello"}`)
 
