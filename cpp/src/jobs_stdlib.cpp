@@ -4,6 +4,7 @@
 //                             fail()  → pending   (if retry_count < max_retries)
 // Delayed jobs: run_after = now + delay_seconds  (next() filters run_after <= now)
 #include "sqlite3/sqlite-amalgamation-3530400/sqlite3.h"
+#include "look/app_generation.h"
 #include "look/jobs_store.h"
 #include "look/logger.h"
 #include <chrono>
@@ -435,22 +436,60 @@ int64_t JobStore::recover(const std::string& queue, int min_age_seconds) {
 // was lockless and the read was a reference into the vector, so a reallocation freed the memory
 // the walk was still reading -- ASan: heap-use-after-free in JobStore::next.
 void JobStore::register_worker(const std::string& queue, Value fn) {
+    const uint64_t gen = look::registering_generation();
     std::lock_guard<std::mutex> lk(mtx_);
-    // REPLACE, never append. A hot reload runs setup again, so jobs::worker() is called once more for
-    // the same queue. Appending left the OLD generation's handler first in the list, and jobs_run walks
-    // from the start and drains the queue there -- so a deployed fix never ran (measured: after 11
-    // reloads the route answered generation 12 while the job was still handled by generation 1), and
-    // the list kept every old program alive. One handler per queue is also the only thing that ever
-    // worked: a second handler for the same queue was unreachable.
+    // Same queue AND same attempt: the program called jobs::worker() twice for one queue, which never
+    // ran both anyway -- the last call wins.
     for (auto& w : workers_) {
-        if (w.first == queue) { w.second = std::move(fn); return; }
+        if (w.queue == queue && w.generation == gen) { w.fn = std::move(fn); return; }
     }
-    workers_.push_back({queue, std::move(fn)});
+    workers_.push_back({queue, std::move(fn), gen});
+}
+
+void JobStore::drop_generation(uint64_t generation) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    for (size_t i = workers_.size(); i-- > 0; )
+        if (workers_[i].generation == generation) workers_.erase(workers_.begin() + (long)i);
+}
+
+void JobStore::prune_below(uint64_t live) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    // The newest registration per queue that is not above live -- that is the one still in use.
+    std::vector<std::pair<std::string, uint64_t>> keep;
+    for (const auto& w : workers_) {
+        if (w.generation > live) continue;
+        bool found = false;
+        for (auto& k : keep)
+            if (k.first == w.queue) { found = true; if (w.generation > k.second) k.second = w.generation; break; }
+        if (!found) keep.push_back({w.queue, w.generation});
+    }
+    for (size_t i = workers_.size(); i-- > 0; ) {
+        const auto& w = workers_[i];
+        if (w.generation > live) continue;
+        for (const auto& k : keep)
+            if (k.first == w.queue && w.generation < k.second) { workers_.erase(workers_.begin() + (long)i); break; }
+    }
 }
 
 std::vector<std::pair<std::string, Value>> JobStore::workers() const {
+    const uint64_t live = look::live_generation();
     std::lock_guard<std::mutex> lk(mtx_);
-    return workers_;   // a copy: the caller walks its own list, whatever a reload does meanwhile
+    // Per queue the newest registration that is not above the generation whose setup succeeded. A copy,
+    // never a reference: the caller walks its own list, whatever a reload does meanwhile.
+    std::vector<std::pair<std::string, Value>> out;
+    std::vector<uint64_t> gens;
+    for (const auto& w : workers_) {
+        if (w.generation > live) continue;          // a setup pass that has not committed yet
+        bool found = false;
+        for (size_t i = 0; i < out.size(); ++i) {
+            if (out[i].first != w.queue) continue;
+            found = true;
+            if (w.generation > gens[i]) { out[i].second = w.fn; gens[i] = w.generation; }
+            break;
+        }
+        if (!found) { out.push_back({w.queue, w.fn}); gens.push_back(w.generation); }
+    }
+    return out;
 }
 
 // ── LOOK module ────────────────────────────────────────────────────────────

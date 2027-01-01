@@ -671,12 +671,28 @@ static std::string read_file(const fs::path& p) {
 }
 
 static void run_setup_http(const fs::path& script) {
-    // The number this setup pass registers under, published BEFORE the program runs: a timer::every or
-    // jobs::worker call in setup has to carry the generation it belongs to, and the counter below is
-    // only bumped once setup has finished. Published again at the end (with the same value) so that a
-    // registration made by a request later also carries it.
-    const uint64_t pending_generation = g_http_app.generation.load(std::memory_order_acquire) + 1;
-    look::publish_app_generation(pending_generation);
+    // The number this ATTEMPT registers under, taken before the program runs: a timer::every or
+    // jobs::worker call in setup has to carry the generation it belongs to. Unique per attempt, failed
+    // attempts included -- reusing the previous number hid a failed attempt's own leftovers from the
+    // cleanup (measured: three broken deploys then a good one left four repeating timers firing,
+    // 40 ticks in 2 s where one timer gives ~10).
+    const uint64_t attempt_generation = look::begin_registering_generation();
+    // Whatever this attempt registered is undone unless it reaches the end: its routes never went
+    // live, so its timers must not tick and its job handlers must not take work. The handler of the
+    // program that IS live stays untouched, because registrations are kept per generation.
+    struct AttemptCleanup {
+        uint64_t gen; bool ok = false;
+        ~AttemptCleanup() {
+            if (ok) return;
+            look::JobStore::instance().drop_generation(gen);
+            if (look::TimerManager::exists()) {
+                int dropped = look::TimerManager::instance().cancel_repeating_of(gen);
+                if (dropped)
+                    look::Logger::instance().log(look::LogLevel::LOG_WARN, "reload",
+                        "setup failed: stopped " + std::to_string(dropped) + " repeating timer(s) it had started");
+            }
+        }
+    } attempt_cleanup{attempt_generation};
     look::clear_db_pools();
     // The database connections taken by setup (top-level code) return to the pool when setup ends.
     // Previously they stayed with the setup thread: a top-level db::exec (like CREATE TABLE)
@@ -1138,15 +1154,17 @@ static void run_setup_http(const fs::path& script) {
 
     // Setup/hot-reload completed -> the thread_local dispatch copies in the workers
     // will see this increment and rebuild themselves (so they do not stay hooked to the old interp).
-    const uint64_t new_generation = g_http_app.generation.fetch_add(1, std::memory_order_release) + 1;
+    g_http_app.generation.fetch_add(1, std::memory_order_release);
 
-    // The process-wide modules do not know about reloads on their own: stop what the generations before
-    // this one left running. The number was already published at the top of this function, so the
-    // registrations setup just made carry new_generation and are kept.
-    look::publish_app_generation(new_generation);
+    // This attempt reached the end: what it registered is the program that is now running, so it must
+    // not be undone, and the generations before it must stop. The process-wide modules do not learn
+    // about a reload on their own.
+    attempt_cleanup.ok = true;
+    look::publish_live_generation(attempt_generation);
+    look::JobStore::instance().prune_below(attempt_generation);
     if (look::TimerManager::exists()) {
         // Do not create the timer thread just to ask: a program with no timers must not grow one.
-        int dropped = look::TimerManager::instance().cancel_repeating_before(new_generation);
+        int dropped = look::TimerManager::instance().cancel_repeating_before(attempt_generation);
         if (dropped)
             look::Logger::instance().log(look::LogLevel::LOG_INFO, "reload",
                 "stopped " + std::to_string(dropped) + " repeating timer(s) from the previous program");

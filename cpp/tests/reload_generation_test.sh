@@ -38,6 +38,21 @@ LK
     mv "$TMP/app.lk.new" "$TMP/app.lk"
 }
 
+# A deploy that registers a handler and a timer and THEN fails. Its routes never go live, so nothing
+# it registered may take effect -- and it must not leave its timer behind either.
+write_broken() {
+    cat > "$TMP/app.lk.new" <<LK
+use jobs
+use cache
+\$c = db::connect("sqlite://$TMP/jobs.db")
+jobs::worker("mail", function(\$job) { cache::set("hgen", 999, 600); return true })
+\$tick = timer::every($TICK_MS, function() { cache::set("ticks", (cache::get("ticks") ?? 0) + 1, 600) })
+throw "broken deploy $1"
+LK
+    touch -d "+$((1 + $1)) seconds" "$TMP/app.lk.new"
+    mv "$TMP/app.lk.new" "$TMP/app.lk"
+}
+
 write_app 1
 cd "$TMP" || exit 1
 "$FCGI" --mode http --port "$PORT" app.lk > "$TMP/srv.log" 2>&1 &
@@ -85,6 +100,49 @@ if [ "$reloads_ok" = 1 ]; then
     fi
 fi
 
+# 3) A setup that FAILS leaves nothing behind: not its timer, not its job handler. Reusing the
+#    previous generation number hid a failed attempt's own leftovers (measured: three broken deploys
+#    then a good one left four timers firing, 40 ticks in 2 s).
+if [ "$reloads_ok" = 1 ]; then
+    for g in 101 102 103; do
+        write_broken "$g"
+        curl -s -m 3 -o /dev/null "localhost:$PORT/v" 2>/dev/null
+        sleep 0.3
+    done
+    if ! kill -0 $pid 2>/dev/null; then
+        echo "  FAIL server died on a broken deploy (it must stay up, answer 500 and recover)"
+        fail=1
+    else
+        # A setup that throws makes the application unloadable, so the server answers an explicit 500
+        # until the file is fixed -- that part is by design. What must NOT survive is what the failed
+        # attempts registered, so deploy a good version and look at what is running.
+        write_app 104
+        for i in $(seq 1 60); do [ "$(curl -s -m 2 "localhost:$PORT/v" 2>/dev/null)" = "104" ] && break; sleep 0.2; done
+        if [ "$(curl -s -m 2 "localhost:$PORT/v" 2>/dev/null)" != "104" ]; then
+            echo "  FAIL the server never recovered after the broken deploys"
+            fail=1
+        fi
+        curl -s -m 2 -o /dev/null "localhost:$PORT/reset"
+        sleep "$WINDOW"
+        bticks="$(curl -s -m 3 "localhost:$PORT/ticks" 2>/dev/null)"
+        if ! [ "$bticks" -ge 1 ] 2>/dev/null || [ "$bticks" -gt "$limit" ]; then
+            echo "  FAIL broken deploys left their timers running: $bticks ticks in ${WINDOW}s (limit $limit)"
+            fail=1
+        fi
+        curl -s -m 2 -o /dev/null "localhost:$PORT/push"
+        bh=-1
+        for i in $(seq 1 60); do
+            bh="$(curl -s -m 2 "localhost:$PORT/hgen" 2>/dev/null)"
+            [ "$bh" = "104" ] && break
+            sleep 0.1
+        done
+        if [ "$bh" != "104" ]; then
+            echo "  FAIL after broken deploys the job was handled by generation '$bh' (999 = a broken one), expected 104"
+            fail=1
+        fi
+    fi
+fi
+
 if grep -qiE "AddressSanitizer|LeakSanitizer|runtime error:" "$TMP/srv.log"; then
     echo "  FAIL sanitizer report in the server log"
     grep -iE "AddressSanitizer|runtime error:|SUMMARY" "$TMP/srv.log" | head -6
@@ -93,7 +151,7 @@ fi
 
 if [ "$fail" = 0 ]; then
     kill -0 $pid 2>/dev/null \
-        && echo "  OK   $RELOADS generations: the newest handler took the job, $ticks ticks in ${WINDOW}s (one timer), server alive" \
+        && echo "  OK   $RELOADS generations + 3 broken deploys: the newest good handler took the job, $ticks/$bticks ticks in ${WINDOW}s (one timer), server alive" \
         || { echo "  FAIL server died at the end"; fail=1; }
 fi
 kill $pid 2>/dev/null

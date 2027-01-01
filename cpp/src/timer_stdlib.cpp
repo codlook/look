@@ -29,7 +29,7 @@ int TimerManager::after(int ms, std::function<void()> cb) {
     e.next_fire   = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     e.interval_ms = 0;
     e.callback    = std::move(cb);
-    e.generation  = look::app_generation();
+    e.generation  = look::registering_generation();
     {
         std::lock_guard<std::mutex> lk(mtx_);
         entries_[id] = std::move(e);
@@ -46,7 +46,7 @@ int TimerManager::every(int ms, std::function<void()> cb) {
     e.next_fire   = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     e.interval_ms = ms;
     e.callback    = std::move(cb);
-    e.generation  = look::app_generation();
+    e.generation  = look::registering_generation();
     {
         std::lock_guard<std::mutex> lk(mtx_);
         entries_[id] = std::move(e);
@@ -54,6 +54,22 @@ int TimerManager::every(int ms, std::function<void()> cb) {
     }
     cv_.notify_one();
     return id;
+}
+
+int TimerManager::cancel_repeating_of(uint64_t generation) {
+    int dropped = 0;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        for (auto& [id, e] : entries_) {
+            if (e.cancelled || e.interval_ms == 0) continue;   // one-shots are left to fire
+            if (e.generation != generation) continue;
+            e.cancelled = true;
+            ++dropped;
+        }
+        if (dropped) dirty_ = true;
+    }
+    if (dropped) cv_.notify_one();
+    return dropped;
 }
 
 int TimerManager::cancel_repeating_before(uint64_t generation) {

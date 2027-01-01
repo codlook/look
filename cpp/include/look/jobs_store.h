@@ -4,6 +4,7 @@ struct sqlite3;  // forward declare — full definition in jobs_stdlib.cpp
 #include <string>
 #include <mutex>
 #include <vector>
+#include <cstdint>
 #include <map>
 
 namespace look {
@@ -44,13 +45,23 @@ public:
     // Call at startup. min_age_seconds=0 resets ALL processing jobs unconditionally.
     int64_t recover(const std::string& queue, int min_age_seconds);
 
-    // Register a LOOK function handler for a queue. REPLACES the handler that queue already has:
-    // a hot reload runs setup again, and an appended handler left the old generation's code draining
-    // the queue forever (see the note at the definition).
+    // Register a LOOK function handler for a queue, under the generation that is registering now.
+    // A hot reload runs setup again, so jobs::worker() is called once more for the same queue: an
+    // APPENDED handler left the old program draining the queue (jobs_run walks from the start), so a
+    // deployed fix never ran -- measured: after 11 reloads the route answered generation 12 while the
+    // job was still handled by generation 1. Replacing it outright was not enough either: a setup that
+    // throws would have replaced the working handler with one from a program whose routes never went
+    // live. The generation decides instead, and drop_generation() clears a failed attempt.
     void register_worker(const std::string& queue, Value fn);
-    // A SNAPSHOT of the registered workers (for jobs::run()). Never a reference into workers_:
-    // a hot reload runs setup again and registers every handler once more, so the vector can
-    // reallocate under a caller that is still walking it.
+    // What a FAILED setup attempt registered: its routes never went live, so its handlers must go.
+    void drop_generation(uint64_t generation);
+    // A setup attempt COMMITTED: keep, per queue, only the registration that is now live and any
+    // made above it. Without this the list grew by one entry per queue per reload and held every
+    // old program's closure alive -- the leak that replacing the handler had closed.
+    void prune_below(uint64_t live);
+    // A SNAPSHOT of the handlers that are LIVE (for jobs::run()): per queue the newest registration
+    // that is not above live_generation(). Never a reference into workers_ -- a reload runs setup
+    // again, so the vector can reallocate under a caller that is still walking it.
     std::vector<std::pair<std::string, Value>> workers() const;
 
     void init(const std::string& db_path);
@@ -61,7 +72,8 @@ private:
     mutable std::mutex mtx_;
     bool initialized_ = false;
     std::once_flag init_once_;   // init() runs exactly once, even under a first-request burst
-    std::vector<std::pair<std::string, Value>> workers_;
+    struct WorkerReg { std::string queue; Value fn; uint64_t generation; };
+    std::vector<WorkerReg> workers_;
 
     void ensure_init();
     void init_locked(const std::string& db_path);   // the real init body; call only via init_once_

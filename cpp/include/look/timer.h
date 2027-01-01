@@ -38,6 +38,11 @@ public:
     // Returns how many were cancelled.
     int cancel_repeating_before(uint64_t generation);
 
+    // A setup attempt FAILED: cancel the repeating timers it registered before it threw. Its
+    // routes never went live, so its timers must not run either -- and waiting for the next
+    // successful reload to clear them would let a broken deploy keep ticking until then.
+    int cancel_repeating_of(uint64_t generation);
+
     // (command line): timers still installed when the script ends -- one-shots (not yet
     // fired) and repeating ones. The warning at exit counts these.
     struct Pending { int once = 0; int repeating = 0; };
