@@ -1,5 +1,4 @@
 #include "look/http_server.h"
-#include <memory>
 #include "look/http_parse.h"   // pure parse_request seam (fuzz + test target)
 #include "look/websocket.h"
 #include "look/sse.h"
@@ -641,15 +640,7 @@ struct HttpServer::Impl {
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nd, sizeof(nd));
 #endif
 
-        // 64 KiB read buffer, on the HEAP and not on the stack. This frame is entered once per
-        // connection, and -fstack-clash-protection (on since 1.1.6) probes every page of a large
-        // frame -- so a stack buffer here became resident for every open connection: measured
-        // ~60 kB each, 59 MB at c=1000, the whole gap between the 1.1.5 and 1.1.6 binaries.
-        // On the heap only the pages actually read into are touched. new char[] WITHOUT () is
-        // default-initialized, so the allocation itself does not touch them either.
-        constexpr size_t TMP_SZ = 65536;
-        const std::unique_ptr<char[]> tmp_buf(new char[TMP_SZ]);
-        char* const tmp = tmp_buf.get();
+        char tmp[65536];
 
         // Slowloris defense: after a request has STARTED (first byte) the headers
         // must complete within this total time. The idle timeout (15s/30s) is reset on every byte
@@ -697,7 +688,7 @@ struct HttpServer::Impl {
                 // Waiting for the next request (no bytes yet): this wait is cut short on graceful shutdown.
                 const bool waiting = buf.empty();
                 if (waiting && !idle_enter(fd, kept_alive)) { ::close(fd); return; }
-                ssize_t r = fiber_aware_recv(fd, tmp, TMP_SZ);
+                ssize_t r = fiber_aware_recv(fd, tmp, sizeof(tmp));
                 if (waiting) idle_leave(fd);
                 if (r <= 0) { ::close(fd); return; }
                 if (rd_start == std::chrono::steady_clock::time_point{})
@@ -707,7 +698,7 @@ struct HttpServer::Impl {
                 // Go MaxHeaderBytes (1 MB) → 431. Previously closed without a response at 2 MB. The loop ceiling is
                 // one read allowance wider (the last read can bring the start of the body too); the exact limit is
                 // enforced by the parser against the end of the headers.
-                if (buf.size() > HTTP_MAX_HEADER_BYTES + TMP_SZ) {
+                if (buf.size() > HTTP_MAX_HEADER_BYTES + sizeof(tmp)) {
                     send_simple(fd, 431, "Request Header Fields Too Large"); ::close(fd); return;
                 }
                 if (std::chrono::steady_clock::now() - rd_start > HDR_TMO) {
@@ -768,7 +759,7 @@ struct HttpServer::Impl {
                 }
                 if (want_continue && body_in_buf == 0 &&
                     !send_all(fd, k100, sizeof(k100) - 1, (int)idle_ms)) { ::close(fd); return; }
-                if (!read_chunked_body(fd, buf, header_end, tmp, TMP_SZ, req.body, carry)) {
+                if (!read_chunked_body(fd, buf, header_end, tmp, sizeof(tmp), req.body, carry)) {
                     // malformed chunk or body cap exceeded → read_chunked_body already sent the response
                     ::close(fd); return;
                 }
@@ -800,7 +791,7 @@ struct HttpServer::Impl {
                 // Body-read deadline — closes slow-body worker starvation (DoS).
                 auto body_start = std::chrono::steady_clock::now();
                 while (req.body.size() < content_len) {
-                    ssize_t r = fiber_aware_recv(fd, tmp, TMP_SZ);
+                    ssize_t r = fiber_aware_recv(fd, tmp, sizeof(tmp));
                     if (r <= 0) { ::close(fd); return; }
                     if (body_read_too_slow(body_start, req.body.size())) {
                         send_simple(fd, 408, "Request Timeout"); ::close(fd); return;
